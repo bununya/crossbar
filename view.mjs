@@ -55,7 +55,7 @@ export function build(m,o,looks){
  if(scene){scene.traverse(a=>{a.geometry?.dispose();if(a.material){a.material.map?.dispose();a.material.dispose()}a.shadow?.dispose()});scene.environment?.dispose()}
  scene=new T.Scene();config=o;game=m;particles=[];shadows=[];orbit=0
  renderer.shadowMap.enabled=!!o.shadows;renderer.shadowMap.type=T.PCFShadowMap
- stadium(scene,o);initTracks()
+ stadium(scene,o);grass=scene.getObjectByName('Grass');initTracks();makeMotes(m)
  if(o.reflections){
  let a=document.createElement('canvas');a.width=o.reflections*256;a.height=a.width/2
  let c=a.getContext('2d'),grad=c.createLinearGradient(0,0,0,a.height)
@@ -64,15 +64,15 @@ export function build(m,o,looks){
  if(o.reflections===2){c.fillStyle='white';for(let x=0;x<512;x+=38)c.fillRect(x,83,21,12)}
  let t=new T.CanvasTexture(a);t.mapping=T.EquirectangularReflectionMapping;scene.environment=t;scene.environmentIntensity=.47
  }
- cars=m.cars.map(c=>{let a=car(c.id?looks[c.id-1]:{...looks[0],paint:teams[c.team],model:c.team+1,trail:teams[c.team]},c.team);scene.add(a);return a})
+ cars=m.cars.map(c=>{let a=car(c.id?looks[c.id-1]:{...looks[0],paint:teams[c.team],model:c.team?8:6,trail:teams[c.team]},c.team);scene.add(a);return a})
  ball=football();scene.add(ball)
  for(let i=0;i<=cars.length;i++){
  let a=mesh(scene,new T.CircleGeometry(1,24),new T.MeshBasicMaterial({color:0x051728,transparent:true,opacity:.34,depthWrite:false}));a.rotation.x=-PI/2;shadows.push(a)
  }
  ring=mesh(scene,new T.RingGeometry(3.12,3.26,36),new T.MeshBasicMaterial({color:0xfffbee}));ring.rotation.x=-PI/2
  pads=m.pads.map(p=>{
- let r=p.big?3.1:1.68,t=mesh(scene,new T.RingGeometry(r*.62,r,20),new T.MeshBasicMaterial({color:0xffc248}),p.p.x,.036,p.p.z);t.rotation.x=-PI/2
- if(p.big)mesh(t,new T.OctahedronGeometry(1.1),0xffbe25,0,0,.85)
+ let r=p.big?3.1:1.68,t=mesh(scene,new T.RingGeometry(r*.62,r,20),new T.MeshBasicMaterial({color:0xffc248}),p.p.x,.19,p.p.z);t.rotation.x=-PI/2
+ if(p.big)mesh(t,new T.OctahedronGeometry(1.1),new T.MeshBasicMaterial({color:0xffcc43}),0,0,.85)
  return t})
  cams=[0,1].map(()=>new T.PerspectiveCamera(65,1,.09,900))
  resize()
@@ -88,9 +88,9 @@ function initTracks(){
 function skid(c){
  if(!c.slide||!c.ground||c.p.y>.69||c.v.length()<4){previous.delete(c);return}
  const f=forward(c),side=f.clone().cross(new V(0,1,0)),last=previous.get(c)
- const axle=c.p.clone().addScaledVector(f,-1.12)
+ const axle=c.p.clone().addScaledVector(f,-1.29)
  if(last&&last[0].distanceTo(axle)<.25)return
- if(last&&last[0].distanceTo(axle)<9)for(let s of [-.98,.98]){
+ if(last&&last[0].distanceTo(axle)<9)for(let s of [-1.12,1.12]){
   const a=last[0].clone().addScaledVector(last[1],s),b=axle.clone().addScaledVector(side,s)
   const strip=new T.Object3D()
   strip.position.lerpVectors(a,b,.5);strip.position.y=.033
@@ -135,6 +135,47 @@ function overlay(m,c,i,w,h,u,clock,replay,delta){
  ctx.restore()
 }
 
+// All active boost motes share a draw call, including in split screen.
+let motes,grass
+function makeMotes(m){
+ const count=m.pads.length*24
+ const geo=new T.BufferGeometry()
+ geo.setAttribute('position',new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage))
+ const material=new T.ShaderMaterial({
+  transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+  vertexShader:`
+   void main(){
+    vec4 eye=modelViewMatrix*vec4(position,1.);
+    gl_Position=projectionMatrix*eye;
+    gl_PointSize=clamp(265./max(.1,-eye.z),2.,19.);
+   }`,
+  fragmentShader:`
+   void main(){
+    float d=length((gl_PointCoord-.5)*vec2(3.,2.));
+    gl_FragColor=vec4(1.,.55+.36*max(0.,1.-d*2.),.12,1.-smoothstep(.05,1.,d));
+   }`
+ })
+ motes=new T.Points(geo,material);motes.frustumCulled=false;scene.add(motes)
+}
+function animatePads(m,t){
+ const attr=motes.geometry.attributes.position
+ let index=0
+ pads.forEach((a,i)=>{
+  let p=m.pads[i],k=p.t,r=p.big?3.1:1.68
+  a.visible=k<.25
+  if(!a.visible)return
+  const scale=Math.max(.01,1-k*4)
+  a.scale.setScalar(scale*(1+.042*Math.sin(t*4+i)));a.rotation.z=t
+  if(a.children.length)a.children[0].position.z=1.6+.24*Math.sin(3*t)
+  const count=(p.big?12:5)+config.particles*(p.big?6:3)
+  for(let j=0;j<count;j++){
+   const life=(t*.74+j*.618+i*.37)%1,angle=j*2.4+t*1.9+i,d=r*(.88-life*.6)*scale
+   attr.setXYZ(index++,p.p.x+d*Math.cos(angle),.18+life*scale*(p.big?4:1.85),p.p.z+d*Math.sin(angle))
+  }
+ })
+ attr.needsUpdate=true;motes.geometry.setDrawRange(0,index)
+}
+
 let shake=0
 const bits=new T.BoxGeometry(.12,.12,.27)
 export function burst(type,c){
@@ -164,17 +205,17 @@ export function draw(delta,preview,inputs,replay){
  if(m.phase==='kick'){tracks.count=cursor=0;previous.clear()}
  shake*=Math.exp(-delta*6)
  cars.forEach((a,i)=>{
- let c=replay?.[i]||m.cars[i];a.position.copy(c.p);a.quaternion.copy(c.q)
+ let c=replay?.[i]||m.cars[i];a.position.copy(c.p).addScaledVector(new V(0,1,0).applyQuaternion(c.q),.0744);a.quaternion.copy(c.q)
  if(!preview&&!replay&&delta)skid(c)
- a.wheels.forEach(w=>{w.rotation.order='YXZ';w.rotation.x=-c.travel*2.36;w.rotation.y=w.position.z<0?-c.steer*.41:0})
+ a.wheels.forEach(w=>{w.rotation.order='YXZ';w.rotation.x=-c.travel*2.11;w.rotation.y=w.position.z<0?-c.steer*.41:0})
  a.body.position.y=c.ground?Math.sin(c.travel*2)*.018:-.065
  a.body.rotation.z=-c.steer*.045
  for(let j of a.jets){j.visible=c.boost;j.scale.y=.7+Math.random()*1.8}
  if(c.boost&&!replay&&delta)burst('jet',c)
  })
  shadows.forEach((a,i)=>{let p=(cars[i]||ball).position;a.visible=!!o.shadows;a.position.set(p.x,.021,p.z);a.scale.setScalar(i===cars.length?1:1.56);a.material.opacity=.35/(1+p.y*.24)})
- pads.forEach((a,i)=>{let k=m.pads[i].t
- a.visible=k<.25;a.scale.setScalar(Math.max(.01,1-k*4));a.rotation.z=t;if(a.children.length)a.children[0].position.z=1.6+.24*Math.sin(3*t)})
+ animatePads(m,t)
+ if(grass)grass.material.uniforms.time.value=t
  particles=particles.filter(a=>{a.position.addScaledVector(a.v,delta);a.rotation.x+=delta*8;a.v.y-=delta*17;if((a.life-=delta)<=0){scene.remove(a);return false}return true})
  let split=!preview&&m.o.duo,vert=split&&o.split===0,w=W/(vert?2:1),h=H/(split&&!vert?2:1)
  let rw=target.width*w/W,rh=target.height*h/H
@@ -186,7 +227,7 @@ export function draw(delta,preview,inputs,replay){
  cam.aspect=w/h;cam.fov=preview?34:o.fov+speed*6;cam.clearViewOffset()
  if(preview){
  let angle=orbit+.84+Math.sin(t*.19)*.24
- cam.position.set(Math.sin(angle)*7.7,2.58,-Math.cos(angle)*7.7).add(c.p)
+ cam.position.set(Math.sin(angle)*8.5,2.58,-Math.cos(angle)*8.5).add(c.p)
  cam.lookAt(c.p.clone().add(new V(0,.16,0)));cam.setViewOffset(w,h,-w*.193,0,w,h)
  }else if(replay){
  cam.position.set(32,20,Math.sign(m.ball.p.z)*120);cam.lookAt(b.p);cam.ready=false

@@ -67,28 +67,40 @@ export class Match{
  let wrong=(c.p.z-b.p.z)*s<-.3
  let mate=this.cars.find(m=>m!==c&&m.team===c.team)
  let defend=mate&&(mate.p.distanceTo(b.p)+(mate.p.z*s<b.p.z*s-3?10:0)<distance+(c.p.z*s<b.p.z*s-3?10:0))
- if(defend){aim.set(clamp(aim.x*.55,-26,26),0,s*clamp(aim.z*s+54,26,141))}
- else{
- let offset=flat(aim).sub(new V(0,0,-L*s)).normalize()
- aim.addScaledVector(offset,clamp((distance-3)*.33,0,5))
- if(s*b.v.z>5&&b.p.z*s>80&&c.p.z*s>b.p.z*s)aim.x=clamp(b.p.x+b.v.x*lead,-26,26)
+ // Read the projected goal crossing before choosing between a challenge and cover.
+ const incoming=b.v.z*s,remaining=L-s*b.p.z
+ const eta=incoming>4?remaining/incoming:Infinity
+ const crossX=b.p.x+b.v.x*eta
+ const threat=eta>0&&eta<[1.35,2.3,3][k]&&abs(crossX)<G+4
+ const deeper=!mate||s*(c.p.z-mate.p.z)>0||(c.p.z===mate.p.z&&this.cars.indexOf(c)<this.cars.indexOf(mate))
+ const cover=threat&&(deeper||!wrong&&distance<20)
+ if(cover){
+  // Meet the shot ahead of the line. Fall back to the near post if beaten.
+  const line=clamp(s*c.p.z-7,s*b.p.z,153)
+  const intercept=wrong?eta:clamp((line-s*b.p.z)/incoming,0,eta)
+  aim.set(clamp(b.p.x+b.v.x*intercept,-G+1,G-1),0,s*(wrong?154:line))
+  defend=false
+  c.think=Math.min(c.think,[.15,.075,.035][k])
+ }else if(defend){
+  aim.set(clamp(aim.x*.42,-23,23),0,s*clamp(aim.z*s+69,48,148))
+ }else{
+  let offset=flat(aim).sub(new V(0,0,-L*s)).normalize()
+  aim.addScaledVector(offset,clamp((distance-3)*.33,0,5))
+  if(wrong){
+   aim.z=clamp(b.p.z+16*s,-152,152)
+   aim.x=clamp(b.p.x+(c.p.x>b.p.x?1:-1)*7,-120,120)
+  }else if(distance>5)aim.z=clamp(aim.z+2*s,-152,152)
  }
- if(wrong&&!defend){
- aim.z=clamp(b.p.z+8*s,-152,152)
- aim.x=clamp(b.p.x+(c.p.x>b.p.x?1:-1)*5,-120,120)
- }else if(!defend&&distance>5){
- aim.z=clamp(aim.z+2*s,-152,152)
- }
- if(c.fuel<15&&distance>15&&b.p.z*s<10){
+ if(!threat&&!defend&&c.fuel<15&&distance>15&&b.p.z*s<10){
  let pad=this.pads.filter(p=>!p.t&&p.big).sort((a,b)=>a.p.distanceTo(c.p)-b.p.distanceTo(c.p))[0]
  if(pad)aim.copy(pad.p)
  }
  aim.x+=(Math.random()-.5)*[5,1.3,.25][k]
- if(!defend&&Math.abs(b.p.x)<1&&Math.abs(b.p.z)<2&&distance>4)aim.x+=(s*1.05)
+ if(!cover&&!defend&&Math.abs(b.p.x)<1&&Math.abs(b.p.z)<2&&distance>4)aim.x+=(s*1.05)
  let dir=flat(aim.sub(c.p)),f=flat(forward(c)).normalize(),angle=Math.atan2(f.x*dir.z-f.z*dir.x,f.dot(dir))
  let aligned=abs(angle)<.36,speed=c.v.length(),high=b.p.y>4&&b.p.y<5+k*4&&distance<4+k*3&&k>0
- let jump=!wrong&&!defend&&aligned&&!c.prev&&(c.ground?(high||distance<5&&speed>7):c.air>.13&&distance<3.9&&c.jumps===1&&!high)
- return c.input={gas:!c.ground&&high&&forward(c).y<.56?-1:dir.length()<2&&defend?0:abs(angle)>1.3&&speed>13?-.35:1,steer:clamp(angle*1.65,-1,1),slide:abs(angle)>1,boost:aligned&&!wrong&&!defend&&(high&&!c.ground||distance>7&&speed<[37,56,71][k]),jump}
+ let jump=!wrong&&!defend&&aligned&&!c.prev&&(c.ground?(high||!cover&&distance<5&&speed>7):c.air>.13&&distance<3.9&&c.jumps===1&&!high)
+ return c.input={gas:!c.ground&&high&&forward(c).y<.56?-1:dir.length()<2&&defend?0:abs(angle)>1.3&&speed>13?-.35:1,steer:clamp(angle*1.65,-1,1),slide:abs(angle)>1,boost:aligned&&(cover||!wrong&&!defend||defend&&dir.length()>42)&&(high&&!c.ground||(cover?dir.length()>6:distance>7)&&speed<[37,56,71][k]),jump}
  }
  drive(c,i){
  let {gas=0,steer=0,roll=0}=i,f=forward(c),n=up(c),speed=f.dot(c.v),jump=i.jump&&!c.prev
@@ -166,9 +178,9 @@ export class Match{
  touch(c,n){
  let b=this.ball,s=c.team?-1:1
  let save=b.p.z*s>96&&b.v.z*s>4&&abs(b.p.x+b.v.x*(L*s-b.p.z)/b.v.z)<G
- if(c.ground&&b.p.y<R+.45)n.setY(n.y*.22).normalize()
+ if(c.ground&&b.p.y<R+.45)n.setY(n.y*.235).normalize()
  const approach=Math.max(0,c.v.clone().sub(b.v).dot(n))
- const kick=approach*(.89+.34*clamp(approach/55,0,1))
+ const kick=approach*(1.06+.31*clamp(approach/55,0,1))
  b.v.addScaledVector(n,kick);b.v.clampLength(0,187.5)
  b.spin.addScaledVector(n.clone().cross(c.v),.36).clampLength(0,28)
  c.v.addScaledVector(n,-kick*.19)
@@ -194,8 +206,8 @@ export class Match{
  for(let c of this.cars)this.drive(c,c.id?inputs[c.id-1]||{}:this.bot(c))
  for(let [i,c] of this.cars.entries())for(let a of this.cars.slice(i+1)){
  let n=a.p.clone().sub(c.p),d=n.length()
- if(d>=2.45)continue
- n.normalize();a.p.addScaledVector(n,(2.45-d)/2);c.p.addScaledVector(n,(d-2.45)/2)
+ if(d>=2.78)continue
+ n.normalize();a.p.addScaledVector(n,(2.78-d)/2);c.p.addScaledVector(n,(d-2.78)/2)
  let v=c.v.clone().sub(a.v).dot(n)
  if(v>0){a.v.addScaledVector(n,v*.88);c.v.addScaledVector(n,-v*.88);if(v>5)this.event('crash',c)}
  }
@@ -205,7 +217,7 @@ export class Match{
  for(let c of this.cars){
   if(c.p.distanceToSquared(b.p)>36)continue
   const local=b.p.clone().sub(c.p).applyQuaternion(c.q.clone().invert())
-  const nearest=new V(clamp(local.x,-1.1,1.1),clamp(local.y,-.55,.64),clamp(local.z,-1.88,1.88))
+  const nearest=new V(clamp(local.x,-1.36,1.36),clamp(local.y,-.62,.91),clamp(local.z,-2.18,2.18))
   const normal=local.sub(nearest),distance=normal.length()
   if(distance>=R)continue
   if(distance<1e-6)normal.copy(Y)
@@ -223,7 +235,7 @@ export class Match{
  b.spin.lerp(n.clone().cross(b.v).multiplyScalar(1/R),.18);b.v.multiplyScalar(.998)
  }
  }
- if(b.p.y<=R+.001&&abs(b.v.y)<.3)b.v.multiplyScalar(Math.max(0,1-1.35*dt/(b.v.length()||1)))
+ if(b.p.y<=R+.001&&abs(b.v.y)<.3)b.v.multiplyScalar(Math.max(0,1-.98*dt/(b.v.length()||1)))
  b.spin.multiplyScalar(.999);b.q.premultiply(new Q().setFromAxisAngle(b.spin.clone().normalize(),b.spin.length()*dt))
  if(abs(b.p.z)>L+R&&abs(b.p.x)<G&&b.p.y<BAR){
  let team=b.p.z<0?0:1,c=this.last

@@ -56,8 +56,8 @@ test('simulated matches stay bounded at all difficulties',()=>{
 test('procedural meshes and all arenas construct with finite geometry',()=>{
  globalThis.document={createElement:()=>({getContext:()=>new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]||(()=>{})})})}
  let s=new Scene();s.add(football())
- for(let model=0;model<6;model++)s.add(car({model,paint:'#4572ff',trim:'#ffee88',trail:'#00ffaa',finish:1,wheel:2,decal:1},0))
- for(let arena=0;arena<3;arena++)stadium(s,{arena,detail:arena,shadows:arena,textures:arena})
+ for(let model=0;model<9;model++)s.add(car({model,paint:'#4572ff',trim:'#ffee88',trail:'#00ffaa',finish:1,wheel:2,decal:1},0))
+ for(let arena=0;arena<3;arena++)stadium(s,{arena,grass:arena>0,detail:arena,shadows:arena,textures:arena})
  s.traverse(a=>{if(a.geometry)assert(a.geometry.attributes.position.array.every(Number.isFinite))})
 })
 test('pad layout has six full boosts and 28 unique small pads',()=>{
@@ -92,5 +92,28 @@ test('diagonal drives ascend the bevel in all four corners',()=>{
  let m=new Match({free:true}),c=m.cars[0]
  c.p.set(88*s,.62,120*a);c.q.setFromAxisAngle(up(c),Math.atan2(-s,-a))
  run(m,165,[{gas:1,boost:true}]);assert(c.p.y>6&&c.ground)
+ }
+})
+test('a modest off-centre front hit reaches the ball and moves it',()=>{
+ const m=new Match({free:true}),c=m.cars[0]
+ c.p.set(1.7,.62,4.6);c.v.z=-12;m.step([{gas:1}])
+ assert(m.ball.v.z < -10)
+})
+test('a keeper blocks a central shot even at low boost',()=>{
+ const m=new Match({mode:'duel',difficulty:2}),keeper=m.cars[1]
+ m.phase='live';keeper.p.set(0,.62,-145);keeper.fuel=3
+ m.ball.p.set(0,R,-90);m.ball.v.z=-44
+ run(m,210)
+ assert.equal(keeper.stats[2],1);assert.equal(m.score[0],0)
+})
+test('the grass setting controls blades and sideline boards stay separated',()=>{
+ for(const grass of [false,true]){
+  let scene=new Scene();stadium(scene,{arena:0,shadows:0,textures:0,detail:0,grass})
+  assert.equal(!!scene.getObjectByName('Grass'),grass)
+  for(const side of [-1,1]){
+   const boards=scene.children.filter(a=>a.isMesh&&a.geometry.type==='PlaneGeometry'&&a.position.x*side>120).sort((a,b)=>a.position.z-b.position.z)
+   assert.equal(boards.length,10)
+   for(let i=1;i<boards.length;i++)assert(boards[i].position.z-boards[i-1].position.z>boards[i].geometry.parameters.width)
+  }
  }
 })

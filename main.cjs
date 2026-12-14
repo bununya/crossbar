@@ -34,7 +34,11 @@ app.whenReady().then(()=>{
  return 'Up to date'
  }catch{return 'Offline • try again'}
  })
- ipcMain.on('download',()=>shell.openExternal('https://github.com/'+repo+'/releases/latest/download/Crossbar-Windows-x64.zip'))
+ ipcMain.on('download',async()=>{
+  const updater=path.join(path.dirname(process.execPath),'CrossbarUpdater.exe')
+  if(fs.existsSync(updater)&&!(await shell.openPath(updater)))app.quit()
+  else shell.openExternal('https://github.com/'+repo+'/releases/latest')
+ })
  if(smoke){
  win.webContents.on('console-message',(_,d)=>console.log(d.message))
  ipcMain.on('snapshot',async(_,name)=>{if(!['menu','split','garage','solo','end'].includes(name))return

@@ -44,8 +44,9 @@ function hull(g,m,rows){
  let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));geo.computeVertexNormals();m.side=T.DoubleSide;mesh(g,geo,m)
 }
 export function car(o,team){
+ if(o.model>=6)return racer(o,team) 
  const root=new T.Group(),body=new T.Group(),wheels=[],jets=[]
- root.add(body)
+ root.scale.setScalar(1.12);root.add(body)
  let k=o.model,l=[1.99,2.05,1.87,1.6,2.12,1.94][k],h=[.32,.58,.43,.38,.23,.54][k],top=[.85,1.26,1.05,.97,.69,1.18][k]
  let paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.88,.19,.33][o.finish],metalness:[0,.12,.48][o.finish]}),trim=mat(o.trim)
  let windowMat=new T.MeshStandardMaterial({color:0x193047,roughness:.11,metalness:.35})
@@ -169,8 +170,59 @@ export function stadium(scene,o){
  })
  let pitch=mesh(scene,new T.PlaneGeometry(256,320),new T.MeshStandardMaterial({map:turf,roughness:.96}))
  pitch.rotation.x=-PI/2;pitch.receiveShadow=true
- const board=texture(1024,96,c=>{c.fillStyle='#101d32';c.fillRect(0,0,1024,96);c.fillStyle='#ffcf54';c.font='italic 900 65px Arial';c.fillText('///    CROSSBAR',42,71);c.fillStyle='#f0f4ef';c.fillText('CROSSBAR',620,71)})
- let ad=lit(0xffffff);ad.map=board
+ // A single repeating patch follows each viewport. Reuse the pitch texture
+ // so tips over painted markings inherit their colour.
+ if(o.grass){
+  const count=[12000,24000,40000][o.detail]
+  const blades=new T.InstancedBufferGeometry()
+  blades.setAttribute('position',new T.Float32BufferAttribute([-.034,0,0,.034,0,0,0,1,0],3))
+  const seed=new Float32Array(count*4)
+  for(let i=0;i<seed.length;i++)seed[i]=Math.random()
+  blades.setAttribute('seed',new T.InstancedBufferAttribute(seed,4))
+  blades.instanceCount=count
+  const grass=new T.ShaderMaterial({
+   side:T.DoubleSide,uniforms:{turf:{value:turf},time:{value:0}},
+   vertexShader:`
+   attribute vec4 seed;
+   uniform float time;
+   varying vec2 uvField;
+   varying float light;
+   void main(){
+    vec2 base=mod(seed.xy*34.-cameraPosition.xz+17.,34.)-17.;
+    vec2 p=cameraPosition.xz+base;
+    float a=seed.z*6.283185;
+    float tip=position.y;
+    float fade=1.-smoothstep(10.,16.8,length(base));
+    float y=tip*(.07+.12*seed.w)*fade;
+    if(abs(p.x)>120.||abs(p.y)>152.||abs(p.x)+abs(p.y)>240.)y=-1.;
+    uvField=vec2(.5+p.x/256.,.5-p.y/320.);
+    p+=vec2(cos(a),sin(a))*position.x+vec2(.035*sin(time*1.7+p.y*.6)+.044,.023)*tip;
+    light=.55+.32*seed.z+.62*tip;
+    gl_Position=projectionMatrix*viewMatrix*vec4(p.x,y,p.y,1.);
+   }`,
+   fragmentShader:`
+   varying vec2 uvField;
+   varying float light;
+   uniform sampler2D turf;
+   void main(){
+    gl_FragColor=vec4(texture2D(turf,uvField).rgb*light,1.);
+    #include <colorspace_fragment>
+   }`
+  })
+  const patch=mesh(scene,blades,grass)
+  patch.name='Grass';patch.frustumCulled=false
+ }
+ const board=texture(1024,128,c=>{
+  c.fillStyle='#101d32';c.fillRect(0,0,1024,128)
+  c.font='italic 900 96px Arial';c.textAlign='center'
+  c.fillStyle='#f5fbff';c.fillText('CROSSBAR',512,98)
+  c.fillStyle='#ffc64d'
+  for(let x of [104,824])for(let j=0;j<3;j++){
+   const a=x+j*33
+   c.beginPath();c.moveTo(a,99);c.lineTo(a+25,29);c.lineTo(a+47,29);c.lineTo(a+22,99);c.fill()
+  }
+ })
+ let ad=lit(0xffffff);ad.map=board;ad.polygonOffset=true;ad.polygonOffsetFactor=-1;ad.polygonOffsetUnits=-2
  const litWhite=lit(0xfffacd)
  // Build continuous bevels by intersecting each offset edge with its neighbour.
  const edge=(d)=>{const x=128-d,z=160-d,k=252-Math.SQRT2*d,a=k-x,b=k-z
@@ -211,7 +263,7 @@ export function stadium(scene,o){
     let y=8-8*Math.cos(j*PI/2/steps),top=8-8*Math.cos((j+1)*PI/2/steps),d=8-8*Math.sin(j*PI/2/steps)
     box(g,black,a*28.04,(top+y)/2,s*(160-d/2),.12,top-y+.02,d+.01)
    }
-   for(let j=0;j<5;j++)mesh(scene,new T.PlaneGeometry(36,2.7),ad,a*127.92,9.48,s*(22+j*22)).rotation.y=-a*PI/2
+   for(let j=0;j<5;j++)mesh(scene,new T.PlaneGeometry(21.6,2.7),ad,a*127.77,9.48,s*(12+j*24)).rotation.y=-a*PI/2
    box(g,color,a*60,10.96,s*159.9,64,.35,.25)
    for(let j=0;j<=10;j++)box(g,color,a*28,j*2,s*173.75,.075,.075,27.5)
    for(let j=1;j<14;j++)box(g,color,a*28,10,s*(160+2*j),.075,20,.075)
@@ -256,4 +308,95 @@ export function stadium(scene,o){
  let curve=new T.QuadraticBezierCurve3(new V(-140,54,z),new V(0,94,z),new V(140,54,z))
  mesh(scene,new T.TubeGeometry(curve,20,.62,5,false),black)
  }
+}
+// Separate silhouettes for the open-wheel, grand touring and rally bodies.
+function racer(o,team){
+ const root=new T.Group(),body=new T.Group(),wheels=[],jets=[]
+ root.scale.setScalar(1.12);root.add(body)
+ const buggy=o.model===6,hatch=o.model===8
+ const paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.76,.21,.32][o.finish],metalness:[.04,.25,.55][o.finish]})
+ const glass=new T.MeshStandardMaterial({color:0x122339,roughness:.1,metalness:.42})
+ const alloy=mat(silver),accent=mat(o.trim),led=lit(0xeaffff),red=lit(0xff3020),flame=lit(o.trail)
+ const l=buggy?1.77:hatch?1.84:2.1
+ const deck=buggy?.33:hatch?.49:.25,roof=buggy?1.03:hatch?1.08:.72
+ const nose=buggy?.46:hatch?.94:.97,waist=buggy?.76:1.06
+ const front=buggy?-.31:hatch?-.44:-.14,rear=buggy?.51:hatch?1.31:.66
+ const width=buggy?.56:hatch?.86:.74
+ hull(body,paint,[[-l,nose,-.24,deck-.19],[-l+.27,nose+.09,-.28,deck-.11],[-.85,waist,-.32,deck],[.48,waist,-.32,deck+.025],[l-.35,buggy?.67:1.095,-.31,deck+.07],[l,buggy?.61:1,-.24,deck]])
+ hull(body,glass,[[-.97,width+.04,deck-.04,deck+.04],[front,width-.06,deck-.02,roof-.04],[rear,width-.06,deck,roof-.04],[l-.14,width+.04,deck,deck+.11]])
+ hull(body,paint,[[front-.04,width-.08,roof-.075,roof+.035],[front+.17,width,roof-.09,roof+.08],[rear,width,roof-.07,roof+.055],[rear+.1,width-.05,roof-.1,roof+.025]])
+ box(body,black,0,-.25,-l,2*nose+.14,.14,.16)
+ box(body,black,0,deck-.27,-l-.025,nose*1.94,.24,.08)
+ box(body,black,0,-.225,l,buggy?1.23:1.98,.21,.14)
+ box(body,lit(teams[team]),0,deck-.1,l+.025,.52,.075,.06)
+ for(let s of [-1,1]){
+  const point=(x,y,z)=>new V(x*s,y,z)
+  const rail=(m,a,b,r)=>bar(body,m,point(...a),point(...b),r)
+  rail(paint,[width+.04,deck,-.97],[width-.045,roof,front],.067)
+  rail(paint,[width-.045,roof,rear],[width+.045,deck+.07,l-.14],hatch?.145:.088)
+  rail(black,[width,deck,.28],[width-.045,roof,.32],.061)
+  rail(paint,[waist,-.25,-.8],[waist,-.25,.86],.15)
+  rail(accent,[waist+.055,-.19,-.74],[waist+.055,-.09,.76],.048)
+  if(o.decal){
+   const x=o.decal===1?.13:width*.66
+   rail(accent,[x,deck-.175,-l],[x,deck-.094,-l+.27],.068)
+   rail(accent,[x,deck-.094,-l+.27],[x,deck+.016,-.94],.068)
+   rail(accent,[x,roof+.09,front+.15],[x,roof+.065,rear],.068)
+  }
+  const r=buggy?.525:hatch?.47:.445
+  for(let a of [-1,1]){
+   const z=a*(buggy?1.18:hatch?1.16:1.32),x=buggy?1.035:.97
+   let hub=new T.Group();hub.position.set(s*x,r-.62,z);root.add(hub);wheels.push(hub)
+   const rim=(m,radius,length)=>mesh(hub,new T.CylinderGeometry(radius,radius,length,32),m).rotation.z=PI/2
+   rim(0x11151c,r,.43);rim(o.wheel===1?0xe9af51:alloy,r*.74,.445);rim(black,r*.625,.45);rim(accent,.093,.485)
+   for(let j=0;j<5+o.wheel;j++){
+    let a=j*PI/(5+o.wheel)
+    box(hub,[alloy,0xe9af51,0x435672][o.wheel],s*.23,0,0,.022,.04,r*1.34).rotation.x=a
+   }
+   if(buggy){
+    rail(alloy,[.4,-.24,z-.24],[1,-.08,z],.083)
+    rail(black,[.38,.05,z+.3],[1,-.08,z],.105)
+    for(let j=0;j<18;j++){
+     const q=j*PI/9
+     box(hub,0x242931,0,r*Math.cos(q),r*Math.sin(q),.405,.027,.064).rotation.x=q
+    }
+   }
+   const fender=mesh(body,new T.TorusGeometry(r+.071,buggy?.052:.078,6,22,buggy?1.88:PI),buggy?paint:black,s*(buggy?.96:1.079),r-.62,z)
+   fender.rotation.order='YXZ';fender.rotation.y=PI/2;fender.rotation.z=buggy?.63:0
+  }
+  if(buggy||hatch){
+   const x=buggy?.32:.73
+   mesh(body,new T.CylinderGeometry(.148,.148,.115,20),black,x*s,deck-.235,-l-.065).rotation.x=PI/2
+   mesh(body,new T.CylinderGeometry(.104,.104,.12,20),led,x*s,deck-.235,-l-.08).rotation.x=PI/2
+  }else{
+   rail(led,[.44,.07,-l-.066],[.91,.07,-l-.066],.058)
+   rail(led,[.91,.07,-l-.066],[1.065,.18,-l+.35],.05)
+  }
+  if(buggy){
+   rail(black,[.46,.12,1.08],[.65,1.09,1.69],.085)
+   rail(alloy,[.55,.21,1.61],[.65,1.08,1.69],.065)
+   box(body,paint,s*1.02,1.09,1.69,.064,.32,.57).rotation.x=.18
+   rail(accent,[.57,.13,-1.31],[.79,.47,-.42],.064)
+  }else{
+   box(body,paint,s*1.04,deck+.06,-.55,.28,.135,.18)
+   for(let j=0;j<3;j++)box(body,black,s*1.069,.06,.32+j*.115,.042,.25,.057).rotation.x=.36
+  }
+  const ex=buggy?.335:.58
+  box(body,red,s*(buggy?.44:.69),deck-.093,l+.036,buggy?.25:.52,.085,.052)
+  for(const [r,d,m] of [[.17,.16,alloy],[.127,.19,black],[.072,.2,flame]])mesh(body,new T.CylinderGeometry(r,r,d,18),m,s*ex,-.09,l+.063).rotation.x=PI/2
+  const jet=mesh(root,new T.ConeGeometry(.18,1,12),flame,s*ex,-.09,l+.55);jet.rotation.x=PI/2;jets.push(jet)
+ }
+ if(buggy){
+  box(body,paint,0,1.1,1.69,2.06,.077,.48).rotation.x=.18
+  box(body,accent,0,1.145,1.91,2.09,.075,.062)
+  for(let j=0;j<5;j++)box(body,black,0,.87-.102*j,.84+.14*j,.97,.052,.145)
+ }else if(hatch){
+  box(body,paint,0,roof+.065,1.47,1.86,.095,.42)
+  for(let i=-2;i<=2;i++)box(body,black,i*.142,deck-.25,-l-.077,.058,.18,.027)
+ }else{
+  box(body,paint,0,.39,1.98,2.16,.097,.28).rotation.x=.24
+  for(let j=0;j<4;j++)box(body,black,0,.224+j*.022,-1.66+j*.133,.65,.06,.083)
+ }
+ batch(body);root.traverse(a=>{if(a.isMesh)a.castShadow=true})
+ return Object.assign(root,{wheels,body,jets})
 }
