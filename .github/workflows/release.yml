@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['package.json', '.github/workflows/release.yml']
+    paths: ['package.json']
 permissions:
   contents: write
 jobs:
@@ -30,9 +30,12 @@ jobs:
           7z x $file -oCrossbar -y
           if ($LASTEXITCODE -ne 0) { throw "Extraction failed" }
           Rename-Item Crossbar/electron.exe Crossbar.exe
+          npm install --prefix icon-tools --ignore-scripts --no-audit --no-fund rcedit@4.0.1
+          ./icon-tools/node_modules/rcedit/bin/rcedit-x64.exe Crossbar/Crossbar.exe --set-icon Crossbar.ico --set-version-string ProductName Crossbar --set-version-string FileDescription Crossbar
+          if ($LASTEXITCODE -ne 0) { throw "Icon embedding failed" }
           Remove-Item Crossbar/resources/default_app.asar
           New-Item -ItemType Directory Crossbar/resources/app
-          Copy-Item *.js,*.cjs,*.mjs,*.css,index.html,package.json,README.md,THREE-LICENSE Crossbar/resources/app
+          Copy-Item *.js,*.cjs,*.mjs,*.css,index.html,badge.png,package.json,README.md,THREE-LICENSE Crossbar/resources/app
           $env:TEMP = $env:RUNNER_TEMP
           $env:TMP = $env:RUNNER_TEMP
           $process = Start-Process ./Crossbar/Crossbar.exe -ArgumentList '--smoke','--use-angle=swiftshader' -PassThru -Wait -RedirectStandardOutput game.log -RedirectStandardError errors.log
