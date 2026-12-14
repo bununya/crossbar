@@ -1,0 +1,45 @@
+name: Windows release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['package.json', '.github/workflows/release.yml']
+permissions:
+  contents: write
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: npm install --no-audit --no-fund
+      - name: Build and test packaged game
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Copy-Item node_modules/electron/dist Crossbar -Recurse
+          Rename-Item Crossbar/electron.exe Crossbar.exe
+          Remove-Item Crossbar/resources/default_app.asar
+          New-Item -ItemType Directory Crossbar/resources/app
+          Copy-Item *.js,*.cjs,*.mjs,*.css,index.html,package.json,README.md,THREE-LICENSE Crossbar/resources/app
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          $process = Start-Process ./Crossbar/Crossbar.exe -ArgumentList '--smoke' -PassThru -Wait
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$env:TEMP/crossbar-end.png")) { throw "Desktop smoke test failed" }
+          7z a Crossbar-Windows-x64.zip Crossbar
+          if ($LASTEXITCODE -ne 0) { throw "Archive failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gameplay
+          path: ${{ runner.temp }}/crossbar-*.png
+      - name: Publish version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          gh release create "v$version" Crossbar-Windows-x64.zip --target "$env:GITHUB_SHA" --title "Crossbar $version" --generate-notes
