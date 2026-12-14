@@ -36,6 +36,13 @@ jobs:
           Remove-Item Crossbar/resources/default_app.asar
           New-Item -ItemType Directory Crossbar/resources/app
           Copy-Item *.js,*.cjs,*.mjs,*.css,index.html,badge.png,package.json,README.md,THREE-LICENSE Crossbar/resources/app
+          Copy-Item 'Update Crossbar.cmd' Crossbar
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /out:Crossbar/CrossbarUpdater.exe /win32icon:Crossbar.ico /r:System.Web.Extensions.dll /r:System.IO.Compression.FileSystem.dll /r:System.IO.Compression.dll Updater.cs
+          if ($LASTEXITCODE -ne 0) { throw "Updater compilation failed" }
+          $patch = "Crossbar-Update-$v.zip"
+          Compress-Archive -Path Crossbar/resources/app/* -DestinationPath $patch
+          ./Crossbar/CrossbarUpdater.exe --test $patch
+          if ($LASTEXITCODE -ne 0) { throw "Updater test failed" }
           $env:TEMP = $env:RUNNER_TEMP
           $env:TMP = $env:RUNNER_TEMP
           $process = Start-Process ./Crossbar/Crossbar.exe -ArgumentList '--smoke','--use-angle=swiftshader' -PassThru -Wait -RedirectStandardOutput game.log -RedirectStandardError errors.log
@@ -54,4 +61,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          gh release create "v$version" Crossbar-Windows-x64.zip --target "$env:GITHUB_SHA" --title "Crossbar $version" --generate-notes
+          $asset = (Get-Item Crossbar-Update-*.zip).Name
+          gh release create "v$version" Crossbar-Windows-x64.zip $asset --target "$env:GITHUB_SHA" --title "Crossbar $version" --generate-notes
