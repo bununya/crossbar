@@ -10,7 +10,18 @@ export async function run({api,o,start,home,show,demo,get}){
  const snap=async n=>{await wait(600);api.snapshot(n);await wait(400)}
  const key=(code,down=true)=>dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code}))
  await snap('menu')
- show('garage');demo();await snap('garage')
+ show('garage');demo()
+ const cards=()=>Array.from(document.querySelectorAll('.catalogue button'))
+ if(cards().length!==9)throw Error('Missing garage previews')
+ await Promise.all(cards().map(b=>b.querySelector('img').decode()))
+ for(let i of [0,6,8]){
+  cards()[i].click()
+  if(!cards()[i].classList.contains('selected'))throw Error('Chassis selection failed')
+ }
+ for(const picker of document.querySelectorAll('[data-color]')){
+  picker.value='#55ccaa';picker.dispatchEvent(new Event('input',{bubbles:true}))
+ }
+ await snap('garage')
  Object.assign(o,{hitboxes:true,grass:true,duo:true,mode:'duel',free:true,scale:50,shadows:0,reflections:0});start()
  key('KeyW');key('ArrowUp');key('ShiftLeft');key('ArrowLeft');await until(()=>get().cars.length===2&&get().cars.every(c=>c.v.length()>1),'Both players moving')
  if(get().cars.some(c=>c.v.length()<1))throw Error('Concurrent input failed');console.log('two players',get().cars.map(c=>[c.v.length(),c.p.z,c.p.x].join(',')).join(' / '))
@@ -20,5 +31,5 @@ export async function run({api,o,start,home,show,demo,get}){
  for(let k of ['KeyW','ArrowUp','ShiftLeft','ArrowLeft'])key(k,false)
  for(let i of [1,2]){Object.assign(o,{hitboxes:false,grass:false,duo:false,free:false,arena:i,mode:'teams',limit:1});start();get().wait=0;await until(()=>get().phase==='live','Kickoff')}
  await snap('solo')
- get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',get().phase);key('Space');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',get().phase);await snap('end')
+ get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',get().phase);await until(()=>get().wait<2.85,'Replay');key('KeyJ');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',get().phase);await snap('end')
 }

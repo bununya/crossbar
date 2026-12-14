@@ -1,7 +1,7 @@
 import * as T from './three.module.js'
 import {mergeGeometries} from './BufferGeometryUtils.js'
-import {V,R} from './physics.mjs'
-export const teams=['#189dff','#ff5436'],PI=Math.PI
+import {V,R,G,L,W,BAR,CORNER,rampRadius} from './physics.mjs'
+export const teams=['#1685ff','#ff851b'],PI=Math.PI
 const cube=new T.BoxGeometry(),cache=new Map()
 function mat(color){
  if(color.isMaterial)return color
@@ -30,25 +30,72 @@ export function batch(g){
 }
 const black=0x101928,silver=0xbcccd5
 const lit=color=>new T.MeshBasicMaterial({color})
+// Round the shoulders of each section and ease through the profile breaks.
+// The straight portions stay straight so the body still meets the fitted trim.
 function hull(g,m,rows){
- let vertices=[],last
- for(let [z,w,b,t] of rows){
- let ring=[[-w*.86,b],[-w,b+.09],[-w,t-.1],[-w*.78,t],[w*.78,t],[w,t-.1],[w,b+.09],[w*.86,b]].map(([x,y])=>[x,y,z])
- for(let i=0;i<8;i++){
- let j=(i+1)%8
- if(last)vertices.push(...last[i],...ring[i],...ring[j],...last[i],...ring[j],...last[j])
- if(!last||z===rows.at(-1)[0])vertices.push(0,(t+b)/2,z,...ring[i],...ring[j])
+ const blend=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t)
+ const profile=[rows[0]]
+ for(let i=1;i<rows.length-1;i++){
+  const a=rows[i-1],b=rows[i],c=rows[i+1]
+  const left=blend(b,a,Math.min(.3,.14/(b[0]-a[0])))
+  const right=blend(b,c,Math.min(.3,.14/(c[0]-b[0])))
+  for(let j=0;j<=4;j++){
+   const t=j/4
+   profile.push(blend(blend(left,b,t),blend(b,right,t),t))
+  }
  }
- last=ring
+ profile.push(rows.at(-1))
+ const rings=profile.map(([z,w,b,t])=>{
+  const ring=[],h=t-b
+  for(let corner=0;corner<4;corner++){
+   const top=corner===1||corner===2,s=corner<2?-1:1
+   const rx=Math.min(w*(top?.235:.145),h*.92)
+   const ry=Math.min(top?.145:.095,h*.44)
+   for(let k=0;k<=5;k++){
+    const angle=(-1-corner-k/5)*PI/2
+    ring.push(new V(s*(w-rx)+rx*Math.cos(angle),(top?t-ry:b+ry)+ry*Math.sin(angle),z))
+   }
+  }
+  return ring
+ })
+ const points=[],normals=[],indices=[],N=rings[0].length
+ for(let i=0;i<rings.length;i++){
+  const row=rings[i]
+  for(let j=0;j<N;j++){
+   const p=row[j],next=(j+1)%N,prev=(j+N-1)%N
+   const around=row[next].clone().sub(p).normalize().add(p.clone().sub(row[prev]).normalize())
+   const along=new V()
+   if(i)along.add(p.clone().sub(rings[i-1][j]).normalize())
+   if(i+1<rings.length)along.add(rings[i+1][j].clone().sub(p).normalize())
+   points.push(...p.toArray());normals.push(...along.cross(around).normalize().toArray())
+   if(i){
+    const a=i*N+j,b=i*N+next
+    indices.push(a-N,a,b,a-N,b,b-N)
+   }
+  }
  }
- let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));geo.computeVertexNormals();m.side=T.DoubleSide;mesh(g,geo,m)
+ // Split the cap normals so headlights and tail panels have a crisp edge.
+ for(const i of [0,rings.length-1]){
+  const start=points.length/3
+  for(const p of rings[i]){points.push(...p.toArray());normals.push(0,0,i?1:-1)}
+  for(let j=1;j<N-1;j++)indices.push(start,start+j+(i?1:0),start+j+(i?0:1))
+ }
+ const geo=new T.BufferGeometry()
+ geo.setAttribute('position',new T.Float32BufferAttribute(points,3))
+ geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
+ geo.setIndex(indices);mesh(g,geo,m)
+}
+function tireShape(r,width){
+ const w=width/2,b=Math.min(.063,w*.4)
+ const profile=[[r*.66,-w],[r-b,-w],[r-b*.38,-w+b*.1],[r-b*.1,-w+b*.4],[r,-w+b]]
+ return new T.LatheGeometry([...profile,...profile.slice().reverse().map(([x,y])=>[x,-y])].map(([x,y])=>new T.Vector2(x,y)),36)
 }
 export function car(o,team){
  if(o.model>=6)return racer(o,team) 
  const root=new T.Group(),body=new T.Group(),wheels=[],jets=[]
  root.scale.setScalar(1.12);root.add(body)
  let k=o.model,l=[1.99,2.05,1.87,1.6,2.12,1.94][k],h=[.32,.58,.43,.38,.23,.54][k],top=[.85,1.26,1.05,.97,.69,1.18][k]
- let paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.88,.19,.33][o.finish],metalness:[0,.12,.48][o.finish]}),trim=mat(o.trim)
+ let paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.88,.19,.33][o.finish],metalness:[0,.12,.48][o.finish]}),trim=new T.MeshStandardMaterial({color:o.trim})
  let windowMat=new T.MeshStandardMaterial({color:0x193047,roughness:.11,metalness:.35})
  hull(body,paint,[[-l,.87,-.29,h-.18],[-l+.43,1.04,-.31,h-.055],[-.7,1.06,-.32,h],[.8,1.07,-.32,h],[l-.25,1.04,-.27,h+.015],[l,.94,-.21,h-.04]])
  let end=[1.44,.52,1.66,1.38,1.56,1.82][k],start=[-.34,-.64,-.59,-.62,-.12,-.83][k]
@@ -75,7 +122,7 @@ export function car(o,team){
  for(let a of [-1,1]){
  let hub=new T.Group(),r=k===1?.49:.413;hub.position.set(s*1.005,r-.62,a*l*.618);root.add(hub)
  mesh(hub,new T.CylinderGeometry(.095,.095,.398,12),trim).rotation.z=PI/2
- let tire=mesh(hub,new T.CylinderGeometry(r,r,.32,24),black);tire.rotation.z=PI/2
+ let tire=mesh(hub,tireShape(r,.32),black);tire.rotation.z=PI/2
  mesh(hub,new T.CylinderGeometry(r*.72,r*.72,.335,20),o.wheel===2?0x252e37:silver).rotation.z=PI/2
  mesh(hub,new T.CylinderGeometry(r*.56,r*.56,.35,20),black).rotation.z=PI/2
  for(let j=0;j<3+o.wheel;j++)box(hub,o.wheel===1?0xe3a958:silver,s*.18,0,0,.04,.047,r*1.32).rotation.x=j*PI/(3+o.wheel)
@@ -107,7 +154,7 @@ export function car(o,team){
   mesh(body,new T.CylinderGeometry(.096,.1,.2,16),black,x*.55,-.16,l+.06).rotation.x=PI/2
   for(let j=0;j<3;j++)box(body,black,x*1.074,.14-j*.08,.43,.036,.045,.39).rotation.x=-.17
   for(let z of [-1,1]){
-   let arch=mesh(body,new T.TorusGeometry(k===1?.535:.462,.058,6,18,PI),[1,5].includes(k)?black:paint,x*1.054,(k===1?.49:.413)-.62,z*l*.618)
+   let arch=mesh(body,new T.TorusGeometry(k===1?.535:.462,.058,10,32,PI),[1,5].includes(k)?black:paint,x*1.054,(k===1?.49:.413)-.62,z*l*.618)
    arch.rotation.y=PI/2
   }
  }
@@ -115,7 +162,7 @@ export function car(o,team){
  
  if(k===2)for(let x of [-.36,-.12,.12,.36])mesh(body,new T.CylinderGeometry(.1,.1,.13,10),lit(0xfff4ce),x,.11,-l-.07).rotation.x=PI/2
  batch(body);root.traverse(m=>{if(m.isMesh)m.castShadow=true})
- return Object.assign(root,{wheels,jets,body})
+ return finishCar(root,wheels,jets,body,paint,trim)
 }
 export function football(){
  let g=new T.Group();g.scale.setScalar(R/1.27);mesh(g,new T.SphereGeometry(1.27*.99,36,24),0xf4efe2)
@@ -216,32 +263,41 @@ export function stadium(scene,o){
   c.fillStyle='#101d32';c.fillRect(0,0,1024,128)
   c.font='italic 900 96px Arial';c.textAlign='center'
   c.fillStyle='#f5fbff';c.fillText('CROSSBAR',512,98)
-  c.fillStyle='#ffc64d'
-  for(let x of [104,824])for(let j=0;j<3;j++){
-   const a=x+j*33
-   c.beginPath();c.moveTo(a,99);c.lineTo(a+25,29);c.lineTo(a+47,29);c.lineTo(a+22,99);c.fill()
-  }
  })
  let ad=lit(0xffffff);ad.map=board;ad.polygonOffset=true;ad.polygonOffsetFactor=-1;ad.polygonOffsetUnits=-2
  const litWhite=lit(0xfffacd)
- // Build continuous bevels by intersecting each offset edge with its neighbour.
- const edge=(d)=>{const x=128-d,z=160-d,k=252-Math.SQRT2*d,a=k-x,b=k-z
- return [[28,z],[b,z],[x,a],[x,-a],[b,-z],[28,-z],[-28,-z],[-b,-z],[-x,-a],[-x,a],[-b,z],[-28,z]]}
+ // Round field corners and progressively flatten the turf into the goal line.
+ const steps=[10,16,22][o.detail],segments=[14,24,36][o.detail]
+ const ring=(d,y)=>{
+  const v=[],r=CORNER-d
+  for(let q=0;q<4;q++){
+   const sx=q<2?1:-1,sz=q===0||q===3?1:-1
+   const taper=j=>{
+    const x=G+14*j/steps,rad=rampRadius(x)
+    const inset=y>=8?d:y>=rad?0:rad-Math.sqrt(Math.max(0,2*rad*y-y*y))
+    v.push([sx*x,y,sz*(L-inset)])
+   }
+   if(q%2===0)for(let j=0;j<=steps;j++)taper(j)
+   for(let j=0;j<=segments;j++){
+    const a=(q+j/segments)*PI/2
+    v.push([sx*(W-CORNER)+r*Math.sin(a),y,sz*(L-CORNER)+r*Math.cos(a)])
+   }
+   if(q%2)for(let j=steps;j>=0;j--)taper(j)
+  }
+  return v
+ }
  const skin=(lo,hi,material,open=true)=>{
-  let data=[]
-  const ring=([inset,y])=>edge(inset).map(([x,z])=>[x,y,z])
-  let a=ring(lo),b=ring(hi)
+  const data=[],a=ring(...lo),b=ring(...hi)
   for(let i=0;i<a.length;i++){
-   if(open&&(i===5||i===11))continue
-   let j=(i+1)%a.length
+   const j=(i+1)%a.length
+   if(open&&a[i][0]*a[j][0]<0)continue
    data.push(...a[i],...a[j],...b[j],...a[i],...b[j],...b[i])
   }
-  let geo=new T.BufferGeometry()
+  const geo=new T.BufferGeometry()
   geo.setAttribute('position',new T.Float32BufferAttribute(data,3));geo.computeVertexNormals()
   material.side=T.DoubleSide;mesh(g,geo,material)
  }
- let ramp=new T.MeshStandardMaterial({color:night?0x244558:0x25755b})
- const steps=[8,14,22][o.detail]
+ const ramp=new T.MeshStandardMaterial({color:night?0x244558:0x25755b})
  for(let i=0;i<steps;i++){
   const point=j=>[8-8*Math.sin(j*PI/2/steps),8-8*Math.cos(j*PI/2/steps)]
   let a=point(i),b=point(i+1)
@@ -255,20 +311,16 @@ export function stadium(scene,o){
  for(let s of [-1,1]){
   let color=teams[s===1?0:1]
   for(let a of [-1,1]){
-   box(g,color,a*28,10,s*160,.65,20.6,.65)
-   box(g,color,a*28,20,s*173.75,.48,.48,27.5)
-   box(g,color,a*28,.08,s*173.75,.38,.2,27.5)
-   // Close the vertical ends of the curved turf beside the post.
-   for(let j=0;j<steps;j++){
-    let y=8-8*Math.cos(j*PI/2/steps),top=8-8*Math.cos((j+1)*PI/2/steps),d=8-8*Math.sin(j*PI/2/steps)
-    box(g,black,a*28.04,(top+y)/2,s*(160-d/2),.12,top-y+.02,d+.01)
-   }
-   for(let j=0;j<5;j++)mesh(scene,new T.PlaneGeometry(21.6,2.7),ad,a*127.77,9.48,s*(12+j*24)).rotation.y=-a*PI/2
-   box(g,color,a*60,10.96,s*159.9,64,.35,.25)
+   mesh(g,new T.CylinderGeometry(.34,.34,BAR,20),color,a*G,BAR/2,s*L)
+   box(g,color,a*G,BAR,s*173.75,.48,.48,27.5)
+   box(g,color,a*G,.08,s*173.75,.38,.2,27.5)
+   for(let j=0;j<5;j++)mesh(scene,new T.PlaneGeometry(20.8,2.7),ad,a*127.77,9.48,s*(11.5+j*23)).rotation.y=-a*PI/2
+   box(g,color,a*56,10.96,s*159.9,56,.35,.25)
    for(let j=0;j<=10;j++)box(g,color,a*28,j*2,s*173.75,.075,.075,27.5)
    for(let j=1;j<14;j++)box(g,color,a*28,10,s*(160+2*j),.075,20,.075)
   }
-  box(g,color,0,20,s*160,56.6,.65,.65);box(g,0x203750,0,-.11,s*173.75,56,.22,27.5)
+  mesh(g,new T.CylinderGeometry(.34,.34,2*G+.4,20),color,0,BAR,s*L).rotation.z=PI/2
+  box(g,night?0x244558:0x25755b,0,-.11,s*173.75,2*G,.22,27.5)
   for(let j=-14;j<=14;j++){
    box(g,color,j*2,10,s*187.5,.075,20,.075)
    box(g,color,j*2,20,s*173.75,.075,.075,27.5)
@@ -316,7 +368,7 @@ function racer(o,team){
  const buggy=o.model===6,hatch=o.model===8
  const paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.76,.21,.32][o.finish],metalness:[.04,.25,.55][o.finish]})
  const glass=new T.MeshStandardMaterial({color:0x122339,roughness:.1,metalness:.42})
- const alloy=mat(silver),accent=mat(o.trim),led=lit(0xeaffff),red=lit(0xff3020),flame=lit(o.trail)
+ const alloy=mat(silver),accent=new T.MeshStandardMaterial({color:o.trim}),led=lit(0xeaffff),red=lit(0xff3020),flame=lit(o.trail)
  if(hatch)root.scale.set(1.145,1.12,.99)
  const l=buggy?1.77:hatch?1.84:2.1
  const deck=buggy?.33:hatch?.49:.25,roof=buggy?1.03:hatch?.93:.72
@@ -349,7 +401,7 @@ function racer(o,team){
    const z=a*(buggy?1.18:hatch?1.16:1.32),x=buggy?1.035:.97
    let hub=new T.Group();hub.position.set(s*x,r-.62,z);root.add(hub);wheels.push(hub)
    const rim=(m,radius,length)=>mesh(hub,new T.CylinderGeometry(radius,radius,length,32),m).rotation.z=PI/2
-   rim(0x11151c,r,.43);rim(o.wheel===1?0xe9af51:alloy,r*.74,.445);rim(black,r*.625,.45);rim(accent,.093,.485)
+   mesh(hub,tireShape(r,.43),0x11151c).rotation.z=PI/2;rim(o.wheel===1?0xe9af51:alloy,r*.74,.445);rim(black,r*.625,.45);rim(accent,.093,.485)
    for(let j=0;j<5+o.wheel;j++){
     let a=j*PI/(5+o.wheel)
     box(hub,[alloy,0xe9af51,0x435672][o.wheel],s*.23,0,0,.022,.04,r*1.34).rotation.x=a
@@ -362,7 +414,8 @@ function racer(o,team){
      box(hub,0x242931,0,r*Math.cos(q),r*Math.sin(q),.405,.027,.064).rotation.x=q
     }
    }
-   const fender=mesh(body,new T.TorusGeometry(r+.071,buggy?.052:.078,6,22,buggy?1.88:PI),buggy?paint:black,s*(buggy?.96:1.079),r-.62,z)
+   batch(hub)
+   const fender=mesh(body,new T.TorusGeometry(r+.071,buggy?.052:.078,10,32,buggy?1.88:PI),buggy?paint:black,s*(buggy?.96:1.079),r-.62,z)
    fender.rotation.order='YXZ';fender.rotation.y=PI/2;fender.rotation.z=buggy?.63:0
   }
   if(buggy||hatch){
@@ -406,5 +459,11 @@ function racer(o,team){
   for(let j=0;j<4;j++)box(body,black,0,.224+j*.022,-1.66+j*.133,.65,.06,.083)
  }
  batch(body);root.traverse(a=>{if(a.isMesh)a.castShadow=true})
- return Object.assign(root,{wheels,body,jets})
+ return finishCar(root,wheels,jets,body,paint,accent)
+}
+
+function finishCar(root,wheels,jets,body,paint,trim){
+ const paints={paint:[paint],trim:[trim],trail:jets.map(j=>j.material)}
+ root.traverse(a=>{if(a.isMesh&&cache.get(a.material.color.getHex())!==a.material)a.material.userData.owned=true})
+ return Object.assign(root,{wheels,jets,body,paints})
 }

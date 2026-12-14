@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {Match,up,R,dt,HALF,center,overlap,curvature,forward,V,floorHeight} from './physics.mjs'
+import {Match,up,R,dt,HALF,center,CORNER,boundary,rampRadius,overlap,curvature,forward,V,floorHeight} from './physics.mjs'
 import {jumpEdge,tickInputs,clearJumps,read,keys,defaults} from './input.mjs'
 import {car,football,stadium} from './models.mjs'
 import {Scene} from './three.module.js'
@@ -141,7 +141,7 @@ test('throttle, reverse, boost and braking use measured speed curves',()=>{
 })
 test('full lock follows speed-dependent turn radii and never spins at rest',()=>{
  for(let v of [0,500,1000,1500,2000,2300]){
-  const [m,c]=runway();c.v.z=-v/32
+  const [m,c]=runway();c.v.z=-v/32;c.steer=1
   m.step([{steer:1}])
   close(Math.asin(forward(c).x),v*curvature(v)*dt,.000001)
  }
@@ -210,4 +210,34 @@ test('aerial dodge expires after a jump but is retained after a free fall',()=>{
   c.p.y=42;c.ground=false;c.jumps=jumped?1:0;c.air=1.51
   m.step([{jump:true,nose:1}]);assert.equal(c.flip>0,!jumped)
  }
+})
+test('aerial feathering keeps the nose close for two seconds without attracting a loose ball',()=>{
+ for(let angle of [40,55,70])for(let closing of [1,3,8]){
+  const m=new Match({free:true}),c=m.cars[0],b=m.ball
+  c.p.set(0,14,30);c.ground=false;c.jumps=1;c.air=.4
+  c.q.setFromAxisAngle(new V(1,0,0),angle*Math.PI/180)
+  const f=forward(c)
+  b.p.copy(center(c)).addScaledVector(f,HALF.z+R)
+  b.v.set(0,5,-21);c.v.copy(b.v).addScaledVector(f,closing)
+  for(let t=0;t<240;t++){
+   m.step([{boost:t%30<21}])
+   const gap=b.p.distanceTo(center(c).addScaledVector(f,HALF.z))-R
+   assert(gap<.3&&b.p.y>R)
+  }
+  b.v.addScaledVector(f,16);run(m,30);assert(b.p.distanceTo(c.p)>8)
+ }
+})
+test('air boost taps last four ticks, steering reversals pass through centre',()=>{
+ const [m,c]=runway();c.ground=false;c.p.y=10
+ m.step([{boost:true}]);run(m,3);assert(c.boost);m.step();assert(!c.boost)
+ m.reset();run(m,15,[{steer:1,gas:1}]);m.step([{steer:-1,gas:1}])
+ assert(c.steer>0);run(m,13,[{steer:-1,gas:1}]);assert(Math.abs(c.steer)<.1)
+})
+test('corner normals follow one continuous arc and ramps taper to zero at posts',()=>{
+ for(let i=0;i<=40;i++){
+  let a=i*Math.PI/80,x=Math.sin(a),z=Math.cos(a)
+  let [distance,normal]=boundary(new V(128-CORNER+x*CORNER,12,160-CORNER+z*CORNER),R)
+  close(distance,0);close(normal.x,-x);close(normal.z,-z)
+ }
+ close(rampRadius(27.89),0);close(rampRadius(42),8)
 })

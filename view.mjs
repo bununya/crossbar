@@ -73,11 +73,57 @@ function buildOverlay(m){
  sphereLines=line(new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(vertices,3)),0x73ffff)
 }
 
+// Generate the nine catalogue images once, using the actual garage meshes.
+const photos=[]
+function releaseCar(a){
+ a.traverse(o=>{
+  if(!o.isMesh)return
+  o.geometry.dispose()
+  if(o.material.userData.owned)o.material.dispose()
+ })
+}
+export function catalogue(){
+ if(photos.length)return photos
+ const studio=new T.Scene(),cam=new T.OrthographicCamera(-3.1,3.1,1.55,-1.55,.01,50)
+ const light=new T.DirectionalLight(0xfff2db,2.65)
+ light.position.set(5,7,-3);studio.add(light,new T.HemisphereLight(0xeaf5ff,0x9ca2bd,2.3))
+ cam.position.set(6,3.3,-8);cam.lookAt(0,.24,0)
+ const w=240,h=120,rt=new T.WebGLRenderTarget(w,h,{colorSpace:T.SRGBColorSpace})
+ const last=renderer.getRenderTarget(),alpha=renderer.getClearAlpha(),old=renderer.getClearColor(new T.Color())
+ const pixels=new Uint8Array(w*h*4),cv=document.createElement('canvas')
+ cv.width=w;cv.height=h
+ const ctx=cv.getContext('2d'),frame=ctx.createImageData(w,h)
+ renderer.setRenderTarget(rt);renderer.setClearColor(0x11243c,1)
+ try{
+  for(let model=0;model<9;model++){
+   const a=car({model,paint:['#52b1ff','#f29c42','#ec5353','#80d8cb','#987bff','#e5ecf4','#3e9afa','#f2be57','#86b6cc'][model],trim:'#fff2dd',trail:'#ffc854',wheel:0,finish:1,decal:0},0)
+   for(const jet of a.jets)jet.visible=false
+   studio.add(a);renderer.render(studio,cam)
+   renderer.readRenderTargetPixels(rt,0,0,w,h,pixels)
+   for(let y=0;y<h;y++)frame.data.set(pixels.subarray(y*w*4,(y+1)*w*4),(h-y-1)*w*4)
+   ctx.putImageData(frame,0,0);photos.push(cv.toDataURL())
+   studio.remove(a);releaseCar(a)
+  }
+ }finally{renderer.setClearColor(old,alpha);renderer.setRenderTarget(last);rt.dispose()}
+ return photos
+}
+export function updatePreview(look,team,colorOnly=false){
+ if(!game||game.cars.length!==1)return
+ if(colorOnly){
+  for(const [key,materials] of Object.entries(cars[0].paints))
+   for(const m of materials)m.color.set(look[key])
+ }else{
+  const old=cars[0]
+  cars[0]=car(look,team);scene.remove(old);releaseCar(old);scene.add(cars[0])
+  game.cars[0].team=team
+ }
+}
+
 export function build(m,o,looks){
  if(scene){scene.traverse(a=>{a.geometry?.dispose();if(a.material){a.material.map?.dispose();a.material.dispose()}a.shadow?.dispose()});scene.environment?.dispose()}
  scene=new T.Scene();config=o;game=m;particles=[];shadows=[];orbit=0
  renderer.shadowMap.enabled=!!o.shadows;renderer.shadowMap.type=T.PCFShadowMap
- stadium(scene,o);grass=scene.getObjectByName('Grass');initTracks();makeMotes(m);buildOverlay(m)
+ stadium(scene,o);grass=scene.getObjectByName('Grass');initTracks();buildOverlay(m)
  if(o.reflections){
  let a=document.createElement('canvas');a.width=o.reflections*256;a.height=a.width/2
  let c=a.getContext('2d'),grad=c.createLinearGradient(0,0,0,a.height)
@@ -92,9 +138,15 @@ export function build(m,o,looks){
  let a=mesh(scene,new T.CircleGeometry(1,24),new T.MeshBasicMaterial({color:0x051728,transparent:true,opacity:.34,depthWrite:false}));a.rotation.x=-PI/2;shadows.push(a)
  }
  ring=mesh(scene,new T.RingGeometry(3.12,3.26,36),new T.MeshBasicMaterial({color:0xfffbee}));ring.rotation.x=-PI/2
+ const halo=document.createElement('canvas');halo.width=halo.height=96
+ const brush=halo.getContext('2d'),gradient=brush.createRadialGradient(48,48,0,48,48,48)
+ gradient.addColorStop(0,'#ffb33c60');gradient.addColorStop(.43,'#ffc45a');gradient.addColorStop(1,'#ff9b1800')
+ brush.fillStyle=gradient;brush.fillRect(0,0,96,96)
+ const glowMap=new T.CanvasTexture(halo);glowMap.colorSpace=T.SRGBColorSpace
  pads=m.pads.map(p=>{
  let r=p.big?3.1:1.68,t=mesh(scene,new T.RingGeometry(r*.62,r,20),new T.MeshBasicMaterial({color:0xffc248}),p.p.x,.19,p.p.z);t.rotation.x=-PI/2
- if(p.big)mesh(t,new T.OctahedronGeometry(1.1),new T.MeshBasicMaterial({color:0xffcc43}),0,0,.85)
+ t.glow=mesh(t,new T.PlaneGeometry(r*3.7,r*3.7),new T.MeshBasicMaterial({map:glowMap,transparent:true,blending:T.AdditiveBlending,depthWrite:false}),0,0,.01)
+ if(p.big)t.gem=mesh(t,new T.OctahedronGeometry(1.1),new T.MeshBasicMaterial({color:0xffcc43}),0,0,.85)
  return t})
  cams=[0,1].map(()=>new T.PerspectiveCamera(65,1,.09,900))
  resize()
@@ -123,86 +175,86 @@ function skid(c){
  }
  previous.set(c,[axle,side])
 }
-function panel(x,y,w,h,r,color){
- ctx.beginPath();ctx.roundRect(x-w/2,y-h/2,w,h,r);ctx.fillStyle=color;ctx.fill()
+function digits(text,x,y,size,color='#fff',weight=600){
+ ctx.font=weight+' '+size+'px "Segoe UI", Arial, sans-serif'
+ ctx.textAlign='left';ctx.textBaseline='alphabetic'
+ const m=ctx.measureText(text)
+ ctx.fillStyle=color
+ ctx.fillText(text,x+(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2,y+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2)
 }
-function digits(value,x,y,size,color='#fff'){
- ctx.font='900 '+size+'px Arial';ctx.textAlign='left';ctx.textBaseline='alphabetic'
- let m=ctx.measureText(value);ctx.fillStyle=color
- ctx.fillText(value,x+(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2,y+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2)
-}
-function overlay(m,c,i,w,h,u,clock,replay,delta){
- ctx.save();ctx.translate(w/2,33*u);ctx.scale(u,u)
- panel(0,2,198,43,12,'#02091255');panel(0,0,198,43,12,'#091728f7')
- digits(clock,0,0,21)
+function overlay(m,c,i,w,h,clock,delta){
+ // Scale with each viewport so the score stays compact in horizontal splits.
+ const scale=clamp(Math.min(w/1050,h/690),.64,1.85)
+ ctx.save();ctx.translate(w/2,0);ctx.scale(scale,scale)
+ const bar=ctx.createLinearGradient(0,0,0,45)
+ bar.addColorStop(0,'#030a16ed');bar.addColorStop(1,'#061323ba')
+ ctx.fillStyle=bar;ctx.fillRect(-51,0,102,43)
+ ctx.fillStyle='#ffffff44';ctx.fillRect(-51,42,102,1)
+ digits(clock,0,21,clock.length>4?25:29,'#fff',500)
  for(let j=0;j<2;j++){
-  let x=j?73:-73,q=scorePulse[j]
-  panel(x,0,46,35,8,j?'#d6462e':'#0973d7')
-  digits(m.score[j],x,0,(m.score[j]>9?19:24)*(1+.19*q))
+  const dir=j?1:-1,pulse=scorePulse[j]
+  const wash=ctx.createLinearGradient(0,0,0,46)
+  wash.addColorStop(0,j?'#cf5206':'#0a4ab9')
+  wash.addColorStop(.93,teams[j]);wash.addColorStop(1,j?'#ffbe66':'#70ceff')
+  ctx.beginPath();ctx.moveTo(dir*51,0);ctx.lineTo(dir*104,0)
+  ctx.lineTo(dir*98,40);ctx.quadraticCurveTo(dir*97,46,dir*92,46)
+  ctx.lineTo(dir*51,46);ctx.closePath()
+  ctx.fillStyle=wash;ctx.fill()
+  if(pulse){ctx.globalAlpha=.32*pulse;ctx.fillStyle='#fff';ctx.fill();ctx.globalAlpha=1}
+  const score=String(m.score[j])
+  digits(score,dir*75,22,(score.length===1?33:score.length===2?25:18)*(1+.11*pulse))
  }
  ctx.restore()
- if(replay)return
- let a=meters[i]??={level:c.fuel,prev:c.fuel,flash:0}
+ const a=meters[i]??={level:c.fuel,prev:c.fuel,flash:0}
  if(c.fuel>a.prev)a.flash=1
  a.prev=c.fuel;a.flash=Math.max(0,a.flash-delta*2.7)
  a.level+=(c.fuel-a.level)*(1-Math.exp(-delta*(c.fuel>a.level?11:32)))
- ctx.save();ctx.translate(w-67*u,h-65*u);ctx.scale(u,u)
- ctx.beginPath();ctx.arc(0,0,45,0,PI*2);ctx.fillStyle='#071626d9';ctx.fill()
- ctx.lineCap='round'
- const arc=(r,end,col,width)=>{ctx.beginPath();ctx.arc(0,0,r,2.34,2.34+4.745*end);ctx.strokeStyle=col;ctx.lineWidth=width;ctx.stroke()}
- arc(39,1,'#3c4e60',6);arc(39,a.level/100,a.level>20?'#ffcc4e':'#ff6147',6)
- digits(Math.round(a.level),0,-3,26+3*a.flash)
- digits('BOOST',0,22,9,'#ffdb7c')
- if(a.flash){ctx.globalAlpha=a.flash;arc(47+8*(1-a.flash),1,'#ffe697',2)}
+ const k=clamp(Math.min(w/935,h/615),.58,1.95)
+ ctx.save();ctx.translate(w-83*k,h-82*k);ctx.scale(k,k)
+ const face=ctx.createRadialGradient(0,0,5,0,0,59)
+ face.addColorStop(0,'#0814209c');face.addColorStop(.74,'#07111dd6');face.addColorStop(1,'#261a0ae0')
+ ctx.fillStyle=face;ctx.beginPath();ctx.arc(0,0,59,0,2*PI);ctx.fill()
+ const start=PI*.74,sweep=PI*1.52
+ const arc=(r,lo,hi,width,paint)=>{
+  if(hi<=lo)return
+  ctx.beginPath();ctx.arc(0,0,r,start+sweep*lo,start+sweep*hi)
+  ctx.lineWidth=width;ctx.strokeStyle=paint;ctx.stroke()
+ }
+ const warm=ctx.createLinearGradient(-53,20,50,-20)
+ warm.addColorStop(0,'#ff7415');warm.addColorStop(.5,'#ffac22');warm.addColorStop(1,'#ffe391')
+ const fill=clamp(a.level/100,0,1)
+ arc(58,0,1,1.4,'#ffc36999')
+ arc(50,0,1,10,'#ffffff24')
+ arc(50,0,fill,10,warm)
+ for(let j=1;j<20;j++){
+  const x=j/20
+  arc(50,x-.0025,x+.0025,11,'#100f19b8')
+ }
+ arc(42,0,1,1,'#ffffff42')
+ arc(42,0,fill,1.6,'#fff1b7')
+ if(a.flash){ctx.globalAlpha=a.flash;arc(60+(1-a.flash)*5,0,1,2,'#ffe694');ctx.globalAlpha=1}
+ digits(Math.round(a.level),0,-2,36+2*a.flash,fill<.1?'#ff9851':'#ffda89',500)
+ digits('BOOST',0,29,10,'#ffbe54',700)
  ctx.restore()
 }
 
-// All active boost motes share a draw call, including in split screen.
-let motes,grass
-function makeMotes(m){
- const count=m.pads.length*24
- const geo=new T.BufferGeometry()
- geo.setAttribute('position',new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage))
- const material=new T.ShaderMaterial({
-  transparent:true,depthWrite:false,blending:T.AdditiveBlending,
-  vertexShader:`
-   void main(){
-    vec4 eye=modelViewMatrix*vec4(position,1.);
-    gl_Position=projectionMatrix*eye;
-    gl_PointSize=clamp(265./max(.1,-eye.z),2.,19.);
-   }`,
-  fragmentShader:`
-   void main(){
-    float d=length((gl_PointCoord-.5)*vec2(3.,2.));
-    gl_FragColor=vec4(1.,.55+.36*max(0.,1.-d*2.),.12,1.-smoothstep(.05,1.,d));
-   }`
- })
- motes=new T.Points(geo,material);motes.frustumCulled=false;scene.add(motes)
-}
+let grass
 function animatePads(m,t){
- const attr=motes.geometry.attributes.position
- let index=0
  pads.forEach((a,i)=>{
-  let p=m.pads[i],k=p.t,r=p.big?3.1:1.68
+  const k=m.pads[i].t
   a.visible=k<.25
   if(!a.visible)return
-  const scale=Math.max(.01,1-k*4)
-  a.scale.setScalar(scale*(1+.042*Math.sin(t*4+i)));a.rotation.z=t
-  if(a.children.length)a.children[0].position.z=1.6+.24*Math.sin(3*t)
-  const count=(p.big?12:5)+config.particles*(p.big?6:3)
-  for(let j=0;j<count;j++){
-   const life=(t*.74+j*.618+i*.37)%1,angle=j*2.4+t*1.9+i,d=r*(.88-life*.6)*scale
-   attr.setXYZ(index++,p.p.x+d*Math.cos(angle),.18+life*scale*(p.big?4:1.85),p.p.z+d*Math.sin(angle))
-  }
+  const fade=Math.max(.01,1-k*4)
+  a.scale.setScalar(fade)
+  a.glow.material.opacity=.36*fade
+  if(a.gem)a.gem.position.z=1.6+.12*Math.sin(3*t)
  })
- attr.needsUpdate=true;motes.geometry.setDrawRange(0,index)
 }
-
 let shake=0
 const bits=new T.BoxGeometry(.12,.12,.27)
 export function burst(type,c){
  if(type==='hit'||type==='goal')shake=type==='goal'?.85:.26
- if(!['hit','goal','jet','pad'].includes(type))return
+ if(!['hit','goal','jet'].includes(type))return
  let goal=type==='goal'
  for(let i=0;i<(goal?75:type==='jet'?1:4)*(1+config.particles);i++){
  let o=mesh(scene,bits,type==='jet'?cars[game.cars.indexOf(c)].jets[0].material:goal?teams[i%2]:0xffcb45)
@@ -215,7 +267,7 @@ export function burst(type,c){
 function project(p,cam,w,h){
  let t=p.clone().project(cam);return [(1+t.x)*w/2,(1-t.y)*h/2,t.z>1||t.z<0]
 }
-export function draw(delta,preview,inputs,replay){
+export function draw(delta,preview,inputs,replay,garage=false){
  const o=config,m=game,t=performance.now()/1000,W=hud.width,H=hud.height
  ctx.clearRect(0,0,W,H)
  let b=replay?.at(-1)||m.ball
@@ -234,14 +286,14 @@ export function draw(delta,preview,inputs,replay){
  a.wheels.forEach(w=>{w.rotation.order='YXZ';w.rotation.x=-c.travel*2.11;w.rotation.y=w.position.z<0?-c.steer*.41:0})
  a.body.position.y=c.ground?Math.sin(c.travel*2)*.018:-.065
  a.body.rotation.z=-c.steer*.045
- for(let j of a.jets){j.visible=c.boost;j.scale.y=.7+Math.random()*1.8}
+ for(let j of a.jets){j.visible=garage||c.boost;j.scale.y=garage?1+.18*Math.sin(t*12):.7+Math.random()*1.8}
  if(c.boost&&!replay&&delta)burst('jet',c)
  })
  shadows.forEach((a,i)=>{let p=(cars[i]||ball).position;a.visible=!!o.shadows;a.position.set(p.x,.021,p.z);a.scale.setScalar(i===cars.length?1:1.56);a.material.opacity=.35/(1+p.y*.24)})
  animatePads(m,t)
  if(grass)grass.material.uniforms.time.value=t
  particles=particles.filter(a=>{a.position.addScaledVector(a.v,delta);a.rotation.x+=delta*8;a.v.y-=delta*17;if((a.life-=delta)<=0){scene.remove(a);return false}return true})
- let split=!preview&&m.o.duo,vert=split&&o.split===0,w=W/(vert?2:1),h=H/(split&&!vert?2:1)
+ let split=!preview&&!replay&&m.o.duo,vert=split&&o.split===0,w=W/(vert?2:1),h=H/(split&&!vert?2:1)
  let rw=target.width*w/W,rh=target.height*h/H
  const direct=!o.aa&&!o.ao&&!o.bloom&&!o.motion
  renderer.setRenderTarget(direct?null:target);renderer.setScissorTest(true)
@@ -250,15 +302,21 @@ export function draw(delta,preview,inputs,replay){
  let cam=cams[i],c=m.cars[i],v=inputs[i]||{},speed=c.v.length()/72
  cam.aspect=w/h;cam.fov=preview?34:o.fov+speed*6;cam.clearViewOffset()
  if(preview){
- let angle=orbit+.84+Math.sin(t*.19)*.24
+ let angle=orbit+(garage?2.21:.84+Math.sin(t*.19)*.24)
  cam.position.set(Math.sin(angle)*8.5,2.58,-Math.cos(angle)*8.5).add(c.p)
  cam.lookAt(c.p.clone().add(new V(0,.16,0)));cam.setViewOffset(w,h,-w*.193,0,w,h)
  }else if(replay){
  cam.position.set(32,20,Math.sign(m.ball.p.z)*120);cam.lookAt(b.p);cam.ready=false
  }else{
- let f=forward(c);f.y=0;f.normalize()
+ let f=forward(c);f.y=0;if(f.lengthSq()<.0001)f.copy(cam.heading||new V(0,0,-1));f.normalize()
  if(v.ball&&!v.rear){let d=b.p.clone().sub(c.p);d.y=0;if(d.length()>1.5)f.copy(d.normalize())}
  if(v.rear)f.negate()
+ // Orbit through a ball-camera reversal instead of cutting through the car.
+ if(cam.ready&&cam.heading&&!v.rear){
+  const turn=Math.atan2(cam.heading.z*f.x-cam.heading.x*f.z,cam.heading.dot(f))
+  f.copy(cam.heading).applyAxisAngle(new V(0,1,0),clamp(turn,-delta*6,delta*6))
+ }
+ cam.heading=f.clone()
  let pos=c.p.clone().addScaledVector(f,-o.distance-speed*1.5)
  pos.y+=o.height
  if(v.look){pos.sub(c.p).applyAxisAngle(new V(0,1,0),-v.look*1.65).add(c.p)}
@@ -277,15 +335,16 @@ export function draw(delta,preview,inputs,replay){
  }else{renderer.setViewport(x,y,rw,rh);renderer.setScissor(x,y,rw,rh)}
  renderer.render(scene,cam)
  if(preview)continue
+ if(replay){label('REPLAY',W/2,H-35,17,'#fff',true);continue}
  ctx.save();ctx.translate(vert?i*w:0,split&&!vert?i*h:0);ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip()
  let u=clamp(Math.min(w/630,h/410),.68,1.35)
  cars.forEach((a,k)=>{if(i===k)return;let [x,y,back]=project(a.position.clone().add(new V(0,2.38,0)),cam,w,h);if(!back)label(m.cars[k].name,x,y,12*u,teams[m.cars[k].team],true)})
  let [bx,by,back]=project(b.p,cam,w,h)
  if(back||bx<0||bx>w||by<0||by>h)label(back?'▼ BALL':bx<0?'◀ BALL':bx>w?'BALL ▶':'▲ BALL',back?w/2:clamp(bx,60,w-60),back?h-42:clamp(by,46,h-35),15*u,'#ffe184',true)
  let clock=m.ot?'OT':!isFinite(m.clock)?'∞':Math.floor(Math.ceil(m.clock)/60)+':'+String(Math.ceil(m.clock)%60).padStart(2,'0')
- overlay(m,c,i,w,h,u,clock,replay,delta)
+ overlay(m,c,i,w,h,clock,delta)
  if(m.phase==='kick')label(Math.ceil(m.wait),w/2,h*.36,(63+15*(m.wait%1)**4)*u,'#ffcf54')
- if(m.phase==='goal')label(replay?'REPLAY    /    SPACE TO SKIP':m.scorer+' SCORES',w/2,h*.26,(22+6*Math.max(0,m.wait-3.55))*u,'#ffe280',true)
+ if(m.phase==='goal')label(m.scorer+' SCORES',w/2,h*.26,(22+6*Math.max(0,m.wait-3.55))*u,'#ffe280',true)
  ctx.restore()
  }
  renderer.setRenderTarget(null);renderer.setScissorTest(false);renderer.setViewport(0,0,target.width,target.height)

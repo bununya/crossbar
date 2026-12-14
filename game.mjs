@@ -1,10 +1,10 @@
 import {Match,dt} from './physics.mjs'
-import {build,draw,rotate,burst} from './view.mjs'
+import {catalogue,updatePreview,build,draw,rotate,burst} from './view.mjs'
 import {jumpEdge,tickInputs,clearJumps,read,keys,pads,names,defaults,tracking} from './input.mjs'
 import {wake,audio,sound} from './sound.mjs'
 const $=s=>document.querySelector(s),main=$('main'),api=window.desktop,test=new URLSearchParams(location.search).get('test')==='1'
 const preset=k=>({shadows:k,textures:k,reflections:k,particles:k,aa:k,ao:k===2,bloom:k,detail:k,scale:[70,85,100][k],quality:k})
-const car=i=>({model:i?6:8,paint:i?'#ff5835':'#1486ff',trim:'#fff0ca',trail:'#ffb52d',finish:1,wheel:0,decal:1})
+const car=i=>({model:i?6:8,paint:i?'#ff851b':'#1486ff',trim:'#fff0ca',trail:'#ffb52d',finish:1,wheel:0,decal:1})
 let data={o:{...preset(1),hitboxes:false,grass:false,free:false,duo:false,mode:'duel',arena:0,minutes:3,limit:0,difficulty:1,split:0,unlimited:false,distance:8.5,height:3.35,angle:3,fov:65,stiffness:12,shake:40,invert:false,res:1920,display:0,fps:60,sync:true,motion:false,counter:false,master:65,engines:55,effects:78,crowd:48,ui:55,updates:true},players:structuredClone(defaults),looks:[car(0),car(1)],slots:[[],[]]}
 try{Object.assign(data,JSON.parse(localStorage.crossbar1))}catch{}
 let {o,players,looks,slots}=data,screen='home',player=0,tab=0,game,preview,capture,update='',actions=[],history=[],acc=0,tick=0,paused=false,dirty=false
@@ -46,10 +46,10 @@ function check(){
  update='Checking…';if(screen==='home'||screen==='settings')render(true)
  api.check().then(r=>{update=r;if(screen==='home'||screen==='settings')render(true)})
 }
-function updates(){return update.startsWith('v')?btn('Update to '+update,()=>api.download(),'hot'):btn(update||'Check for updates',check)}
-function switchPlayer(){return '<nav>'+[0,1].map(i=>btn('Player '+(i+1),()=>{player=i;render();if(screen==='garage')demo()},player===i?'on':'')).join('')+'</nav>'}
+function updates(){return update.startsWith('v')?btn('Update and restart '+update,()=>api.download(),'hot'):btn(update||'Check for updates',check)}
+function switchPlayer(){return '<nav>'+[0,1].map(i=>btn('Player '+(i+1),()=>{player=i;render();if(screen==='garage')updatePreview(looks[player],player)},player===i?'on':'')).join('')+'</nav>'}
 function setup(){
- let s=select('Local players',o,'duo',[[false,'1  /  Solo'],[true,'2  /  Split screen']],()=>{if(!o.duo&&o.mode==='coop')o.mode='duel'})
+ let s=select('Local players',o,'duo',[[false,'Solo'],[true,'Split screen']],()=>{if(!o.duo&&o.mode==='coop')o.mode='duel'})
  if(!o.free)s+=select('Teams',o,'mode',[['duel',o.duo?'1v1 • Versus':'1v1 • Bot'],['teams',o.duo?'2v2 • Rivals':'2v2 • Bots'],...(o.duo?[['coop','2v2 • Co-op']]:[])])
  s+=select('Arena',o,'arena',arenas,demo)
  if(o.duo)s+=select('Split',o,'split',['Vertical','Horizontal'])
@@ -57,21 +57,26 @@ function setup(){
  if(!(o.duo&&o.mode==='duel'))s+=select('Bots',o,'difficulty',['Easy','Medium','Hard'])
  s+=select('Length',o,'minutes',[1,3,5,10,0].map(n=>[n,n?n+' min':'Unlimited']))+slider('Goal limit • 0 off',o,'limit',0,20)+bool('Infinite boost','unlimited')
  }
- return s+'<p>'+(o.free?'Unlimited boost  /  No timer':'Azure defends blue. Coral defends red.')+'</p>'+btn('Start match',start,'hot')
+ return s+btn(o.free?'Start free play':'Start match',start,'hot')
 }
+const chassis=['Veloce','Ridge','Switch','Pico','Strata','Atlas','Kestrel','Tempest','Forge']
 function garage(){
- let a=looks[player]
- let s=switchPlayer()+select('Chassis',a,'model',['Veloce • Sport','Ridge • Truck','Switch • Rally','Pico • Compact','Strata • Hypercar','Atlas • Off-road','Kestrel • Buggy','Tempest • GT','Forge • Rally hatch'],demo)
- for(let [k,t] of [['paint','Primary'],['trim','Accent'],['trail','Exhaust']])s+='<label>'+t+'<input type="color" value="'+a[k]+'" data-id="'+action(e=>{a[k]=e.value;save();demo()})+'"></label>'
- s+=select('Finish',a,'finish',['Matte','Gloss','Metallic'],demo)+select('Wheels',a,'wheel',['Alloy','Bronze','Carbon'],demo)+select('Livery',a,'decal',['Clean','Twin stripe','Outboard'],demo)
- s+='<p>Drag the car to rotate</p>'
- for(let i=0;i<2;i++)s+='<div class="row">'+btn('Save '+(i+1),()=>{slots[player][i]={...a};save();toast('Preset saved');render()})+btn(slots[player][i]?'Load '+(i+1):'Empty',()=>{if(slots[player][i]){looks[player]={...slots[player][i]};save();demo();render()}})+'</div>'
+ const a=looks[player],photos=catalogue()
+ const refresh=()=>updatePreview(a,player)
+ let s=switchPlayer()+'<div class="catalogue">'+chassis.map((name,i)=>
+  btn('<img draggable="false" alt="" src="'+photos[i]+'">'+name,()=>{
+   a.model=i;save();refresh();render(true)
+  },a.model===i?'selected':'')).join('')+'</div>'
+ s+='<div class="swatches">'
+ for(let [k,t] of [['paint','Primary'],['trim','Accent'],['trail','Exhaust']])s+='<label>'+t+'<input type="color" data-color="'+k+'" value="'+a[k]+'"></label>'
+ s+='</div>'+select('Finish',a,'finish',['Matte','Gloss','Metallic'],refresh)+select('Wheels',a,'wheel',['Alloy','Bronze','Carbon'],refresh)+select('Livery',a,'decal',['Clean','Twin stripe','Outboard'],refresh)
+ for(let i=0;i<2;i++)s+='<div class="row">'+btn('Save '+(i+1),()=>{slots[player][i]={...a};save();toast('Preset saved');render(true)})+btn(slots[player][i]?'Load '+(i+1):'Empty',()=>{if(slots[player][i]){looks[player]={...slots[player][i]};save();updatePreview(looks[player],player);render(true)}})+'</div>'
  return s
 }
 function bind(kind,v){
  if(!capture||kind!==capture.kind)return
  let p=players[player],j=capture.j
- if(players.some((pl,i)=>(i===player||kind==='keys'||p.pad===pl.pad)&&pl[kind].some((a,k)=>a===v&&!(i===player&&k===j)&&!(j===11&&k===11)))){toast('Already assigned • try another input');return}
+ if(players.some((pl,i)=>(i===player||kind==='keys'||p.pad===pl.pad)&&pl[kind].some((a,k)=>a===v&&!(i===player&&k===j)&&!(j===11&&k===11)))){toast('Already assigned');return}
  p[kind][j]=v;capture=null;save();render(true)
 }
 function controls(){
@@ -87,7 +92,7 @@ function graphics(){
 }
 function settings(){
  let s='<nav>'+tabs.map((t,i)=>btn(t,()=>{tab=i;capture=null;render()},tab===i?'on':'')).join('')+'</nav>'
- if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Check releases at startup','updates')+updates()+'<p>Update closes and restarts Crossbar. You can also run Update Crossbar.cmd beside the game.</p>'
+ if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Check for updates at startup','updates')+updates()
  if(tab===1)s+=controls()
  if(tab===2)s+=slider('Distance',o,'distance',4,13,.5)+slider('Height',o,'height',1,7,.25)+slider('Aim height',o,'angle',-8,18)+slider('Field of view',o,'fov',48,100)+slider('Stiffness',o,'stiffness',3,30)+slider('Shake %',o,'shake',0,100)+bool('Invert vertical look','invert')
  if(tab===3){s+=graphics();dirty=true}
@@ -98,10 +103,10 @@ function render(keep=false){
  let scroll=keep?$('section')?.scrollTop:0,idx=keep?document.activeElement?.dataset.id:null
  actions=[];main.className=['settings','pause','end'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
- let s='<small>/// &nbsp; CROSSBAR &nbsp; / &nbsp; LOCAL</small>'
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage')})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>V 0.4.0 &nbsp; / &nbsp; '+arenas[o.arena]+'<br>'+updates()+'</footer>'
+ let s=''
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.5.0<br>'+updates()+'</footer>'
  else if(screen==='end'){
- s+='<h2>'+(game.score[0]>game.score[1]?'Azure':'Coral')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ff8463':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+btn('Main menu',home)
+ s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)
  else s+='<h2>'+(screen==='play'?(o.free?'Free play':'Match setup'):screen)+'</h2>'+({play:setup,garage,settings})[screen]()+btn('Back',back)
  main.innerHTML='<section>'+s+'</section>'
@@ -109,7 +114,16 @@ function render(keep=false){
  $('section').scrollTop=scroll||0
 }
 main.onclick=e=>{if(e.target.matches('button')){wake();sound(o,'ui');actions[e.target.dataset.id]()}}
-main.onchange=e=>actions[e.target.dataset.id]?.(e.target)
+function colorChange(el){
+ const k=el.dataset.color
+ looks[player][k]=el.value
+ updatePreview(looks[player],player,true)
+}
+main.oninput=e=>{if(e.target.dataset.color)colorChange(e.target)}
+main.onchange=e=>{
+ if(e.target.dataset.color){colorChange(e.target);save()}
+ else actions[e.target.dataset.id]?.(e.target)
+}
 window.onpointermove=e=>{if(screen==='garage'&&e.buttons&&e.target===main)rotate(e.movementX*.012)}
 function nav(key){
  let a=[...main.querySelectorAll('button,select,input')],el=document.activeElement,j=a.indexOf(el)
@@ -125,6 +139,7 @@ function nav(key){
  }
 }
 window.onkeydown=e=>{
+ if(screen==='live'&&game.phase==='goal'&&!e.repeat){e.preventDefault();game.wait=0;return}
  if(e.metaKey)return
  e.preventDefault();wake();keys.add(e.code)
  if(e.repeat)return
@@ -132,7 +147,7 @@ window.onkeydown=e=>{
  if(screen==='live'){
  if(game.phase==='live')jumpEdge(players,e.code,true)
  if(players.some(p=>p.keys[11]===e.code))back()
- else if(game.phase==='goal'&&(e.code==='Space'||players.some(p=>p.keys[4]===e.code)))game.wait=0
+
  }else if(e.code!=='Tab')nav(e.code)
 }
 window.onkeyup=e=>{
@@ -152,14 +167,18 @@ function poll(){
  wake()
  if(capture)bind('buttons',j)
  else if(screen==='live'){
- if(players.some(p=>p.pad===i&&p.buttons[11]===j))back()
- else if(game.phase==='goal'&&players.some(p=>p.pad===i&&p.buttons[4]===j))game.wait=0
+ if(game.phase==='goal')game.wait=0
+ else if(players.some(p=>p.pad===i&&p.buttons[11]===j))back()
  }else nav(({0:'Enter',1:'Escape',12:'ArrowUp',13:'ArrowDown',14:'ArrowLeft',15:'ArrowRight',9:'Escape'})[j])
  })
  prevButtons=next
- let el=$('#test');if(el)el.textContent='Input test   /   '+([...keys,...next].join(' + ')||'Press keys or buttons')+'     •     '+pads().length+' pads connected'
+ let el=$('#test')
+ if(el)el.textContent=[...keys,...Array.from(next,id=>{
+  const [pad,button]=id.split('/')
+  return 'P'+(+pad+1)+' Button '+button
+ })].join(' + ')||'Test input'
 }
-let last=0,nextFrame=0,frames=0,lastFps=0
+let lastDraw=0,last=0,nextFrame=0,frames=0,lastFps=0
 function loop(now){
  requestAnimationFrame(loop)
  const renderFrame=now+.35>=nextFrame
@@ -178,9 +197,10 @@ function loop(now){
  }
  }
  if(!renderFrame)return
+ delta=Math.min(.125,(now-lastDraw)/1000);lastDraw=now
  audio(o,live?game.cars[0]:null)
  let replay=game?.phase==='goal'&&game.wait<2.9?history[Math.floor(history.length*(1-game.wait/2.9))]:null
- draw(game&&!live?0:delta,!game,inputs,replay)
+ draw(game&&!live?0:delta,!game,inputs,replay,screen==='garage')
 }
 home();display();requestAnimationFrame(loop)
 if(!test&&o.updates)check()

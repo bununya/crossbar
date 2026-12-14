@@ -8,6 +8,11 @@ const X=new V(1,0,0),Z=new V(0,0,1)
 // Measurements in 32 uu units, Y up. Reference: wiki.rlbot.org/v5/botmaking/useful-game-values/
 export const W=128,L=160,H=64,G=892.755/32,BAR=642.775/32,GRAV=650/32
 const impulse=291.667/32
+export const CORNER=43.455844
+export function rampRadius(x){
+ const u=clamp((abs(x)-G)/14,0,1)
+ return 8*u*u*(3-2*u)
+}
 export function boundary(p,r){
  const x=abs(p.x),z=abs(p.z),sx=sign(p.x),sz=sign(p.z)
  if(z>L && x<G && p.y<BAR){
@@ -15,10 +20,19 @@ export function boundary(p,r){
   return [d[i],[new V(-sx,0,0),new V(0,-1,0),Y,new V(0,0,-sz)][i]]
  }
  const opening=x<=G-r&&p.y<=BAR-r
- const radius=opening?0:Math.min(8,Math.max(0,x-G))
- const side=W-x,end=opening?Infinity:L-z,corner=(252-x-z)*Math.SQRT1_2
- const wall=Math.min(side,end,corner),floor=Math.min(p.y,H-p.y)
- const normal=wall===side?new V(-sx,0,0):wall===end?new V(0,0,-sz):new V(-sx,0,-sz).normalize()
+ const radius=p.y>H/2?8:rampRadius(x)
+ const dx=x-W+CORNER,dz=z-L+CORNER
+ const floor=Math.min(p.y,H-p.y)
+ let wall=opening?W-x:Math.min(W-x,L-z)
+ let normal=wall===W-x?new V(-sx,0,0):new V(0,0,-sz)
+ if(dx>0&&dz>0){
+  wall=CORNER-hypot(dx,dz)
+  normal.set(-sx*dx,0,-sz*dz).normalize()
+ }else if(!opening&&x<G&&p.y<BAR&&z<=L&&z>L-r){
+  const side=G-x,top=BAR-p.y,edge=Math.min(side,top)
+  wall=hypot(edge,L-z)
+  normal.set(side<top?-sx*edge:0,side<top?0:-edge,-sz*(L-z)).normalize()
+ }
  const vertical=p.y<H/2?Y:new V(0,-1,0)
  if(wall<radius&&floor<radius){
   normal.multiplyScalar(radius-wall).addScaledVector(vertical,radius-floor)
@@ -83,7 +97,7 @@ function tires(c,speed,gas,steer,f,n){
   accel=-sign(v)*Math.min(stop*(1-hand),abs(v)/dt)
  }
  if(c.boost)accel+=2975/3
- const yaw=-steer*v*curvature(v)*(1+hand*1.12)*dt
+ const yaw=clamp(-steer*v*curvature(v)*(1+hand*.72),-3.65,3.65)*dt
  const lateral=c.v.dot(side)*Math.exp(-dt*(26-24.2*hand))
  c.v.addScaledVector(side,lateral-c.v.dot(side)).addScaledVector(f,accel*dt/32)
  // Normal grip carries momentum round the arc. Sliding rotates the chassis first.
@@ -197,12 +211,12 @@ export class Match{
  }
  drive(c,i){
  let {gas=0,steer=0,roll=0}=i,f=forward(c),n=up(c),speed=f.dot(c.v),jump=i.jump&&!c.prev
- c.prev=!!i.jump;c.steer=steer;c.lock-=dt;c.hit-=dt;c.extra-=dt;c.slide=c.ground&&i.slide
+ c.prev=!!i.jump;c.steer+=clamp(steer-c.steer,-dt*(steer?9:13),dt*(steer?9:13));c.lock-=dt;c.hit-=dt;c.extra-=dt;c.slide=c.ground&&i.slide
  const pitch=clamp(i.nose??gas,-1,1)
  roll=clamp(roll,-1,1)
  c.hand=clamp(c.hand+(i.slide?5:-2)*dt,0,1)
  c.pitchLock=Math.max(0,c.pitchLock-dt)
- if(i.boost&&!c.boost&&c.fuel>0)c.boostTicks=12
+ if(i.boost&&!c.boost&&c.fuel>0)c.boostTicks=c.ground?12:4
  c.boost=!!((i.boost||c.boostTicks>0)&&c.fuel>0)
  c.boostTicks=Math.max(0,c.boostTicks-1)
  if(this.o.free||this.o.unlimited)c.fuel=100
@@ -215,7 +229,7 @@ export class Match{
   c.ground=!c.recover;c.boost=false;return
  }
  if(c.ground){
- tires(c,speed,gas,steer,f,n)
+ tires(c,speed,gas,c.steer,f,n)
  if(jump){
   c.v.addScaledVector(n,impulse);c.ground=false;c.jumps=1;c.lock=.09
   c.held=true;c.hold=0;c.air=0;this.event('jump',c)
@@ -302,7 +316,17 @@ export class Match{
   dir.y*=.35
   dir.addScaledVector(nose,-.35*dir.dot(nose)).normalize()
   const scale=speed<500?.65:speed<2300?.65-(speed-500)/18000:.55-(speed-2300)/9200
-  b.v.addScaledVector(dir,scale*speed/32)
+  // Blunt the bonus shot impulse when cushioning the ball from below.
+  // The rigid contact above still transfers momentum and spin. No attraction.
+  let carry=0
+  if(!c.ground&&c.flip<=0&&b.p.y>R+.25){
+   const soft=clamp((19-closing)/10,0,1)
+   const under=clamp((n.y-.08)/.42,0,1)
+   const match=clamp((22-relative.length())/10,0,1)
+   carry=soft*soft*(3-2*soft)*under*match
+  }
+  b.v.addScaledVector(dir,scale*speed/32*(1-carry))
+  b.v.addScaledVector(n,.11*closing*carry)
   c.extra=2*dt
  }
  b.v.clampLength(0,187.5);b.spin.clampLength(0,6);c.v.clampLength(0,71.875)
@@ -370,7 +394,7 @@ export class Match{
  b.v.clampLength(0,187.5);b.spin.clampLength(0,6);b.q.premultiply(new Q().setFromAxisAngle(b.spin.clone().normalize(),b.spin.length()*dt))
  if(abs(b.p.z)>L+R&&abs(b.p.x)<G&&b.p.y<BAR){
  let team=b.p.z<0?0:1,c=this.last
- this.score[team]++;this.scorer=c?.team===team?c.name:team?'CORAL':'AZURE'
+ this.score[team]++;this.scorer=c?.team===team?c.name:team?'ORANGE':'BLUE'
  if(c?.team===team){
  c.stats[0]++;c.stats[4]+=100
  if(this.before?.team===team){this.before.stats[1]++;this.before.stats[4]+=50}
