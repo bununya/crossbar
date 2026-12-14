@@ -21,4 +21,10 @@ Use Settings → Controls to rebind inputs. Press jump a second time with a dire
 
 ## Windows releases
 
-[Releases](https://github.com/bununya/crossbar/releases) contain portable builds when available. Extract the entire ZIP before launching Crossbar.exe. The optional update check uses GitHub Releases. Extract each update to a fresh folder. Local settings carry over.
+[Download Crossbar for Windows x64](https://github.com/bununya/crossbar/releases/latest/download/Crossbar-Windows-x64.zip)
+
+For a first install or an upgrade from 0.2.0 or earlier, extract the entire Windows ZIP to a new writable folder. Run Crossbar.exe. Keep the files together.
+
+Starting with 0.3.0, close the game and double-click **Update Crossbar.cmd** beside Crossbar.exe, or choose **Update** in the game when offered. The updater verifies the game package against GitHub's SHA-256 digest, installs it and starts Crossbar. It needs internet for updates. Matches run offline. If a release changes the desktop runtime, download the full Windows ZIP again. The smaller Crossbar-Update ZIP is for the updater.
+
+Choose **Garage → Chassis** for Kestrel, Tempest or Forge. Compare **Realistic grass** on and off with the **FPS counter** in **Settings → Graphics**.
