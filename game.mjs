@@ -5,7 +5,7 @@ import {wake,audio,sound} from './sound.mjs'
 const $=s=>document.querySelector(s),main=$('main'),api=window.desktop,test=new URLSearchParams(location.search).get('test')==='1'
 const preset=k=>({shadows:k,textures:k,reflections:k,particles:k,aa:k,ao:k===2,bloom:k,detail:k,scale:[70,85,100][k],quality:k})
 const car=i=>({model:i,paint:i?'#ff5835':'#1486ff',trim:'#fff0ca',trail:'#ffb52d',finish:1,wheel:0,decal:1})
-let data={o:{...preset(1),free:false,duo:false,mode:'duel',arena:0,minutes:3,limit:0,difficulty:1,split:0,unlimited:false,distance:7,height:3,angle:3,fov:65,stiffness:12,shake:40,invert:false,res:1920,display:0,fps:60,sync:true,motion:false,counter:false,master:65,engines:55,effects:78,crowd:48,ui:55,updates:true},players:structuredClone(defaults),looks:[car(0),car(1)],slots:[[],[]]}
+let data={o:{...preset(1),free:false,duo:false,mode:'duel',arena:0,minutes:3,limit:0,difficulty:1,split:0,unlimited:false,distance:8.5,height:3.35,angle:3,fov:65,stiffness:12,shake:40,invert:false,res:1920,display:0,fps:60,sync:true,motion:false,counter:false,master:65,engines:55,effects:78,crowd:48,ui:55,updates:true},players:structuredClone(defaults),looks:[car(0),car(1)],slots:[[],[]]}
 try{Object.assign(data,JSON.parse(localStorage.crossbar1))}catch{}
 let {o,players,looks,slots}=data,screen='home',player=0,tab=0,game,preview,capture,update='',actions=[],history=[],acc=0,tick=0,paused=false,dirty=false
 let save=()=>{if(!test)localStorage.crossbar1=JSON.stringify(data)}
@@ -25,7 +25,7 @@ function show(s){screen=s;capture=null;keys.clear();render()}
 function display(){api.display(o.display,o.res,o.sync)}
 function demo(){
  preview=new Match({...o,free:true,duo:false})
- preview.cars[0].p.set(0,.62,6);preview.ball.p.set(-7,1.27,-8)
+ preview.cars[0].p.set(0,.62,6);preview.ball.p.set(-14,2.85,-18)
  let j=screen==='garage'?player:0
  preview.cars[0].team=j;build(preview,o,[looks[j]])
 }
@@ -61,7 +61,7 @@ function setup(){
 }
 function garage(){
  let a=looks[player]
- let s=switchPlayer()+select('Chassis',a,'model',['Veloce • Sport','Ridge • Truck','Switch • Rally','Pico • Compact'],demo)
+ let s=switchPlayer()+select('Chassis',a,'model',['Veloce • Sport','Ridge • Truck','Switch • Rally','Pico • Compact','Strata • Hypercar','Atlas • Off-road'],demo)
  for(let [k,t] of [['paint','Primary'],['trim','Accent'],['trail','Exhaust']])s+='<label>'+t+'<input type="color" value="'+a[k]+'" data-id="'+action(e=>{a[k]=e.value;save();demo()})+'"></label>'
  s+=select('Finish',a,'finish',['Matte','Gloss','Metallic'],demo)+select('Wheels',a,'wheel',['Alloy','Bronze','Carbon'],demo)+select('Livery',a,'decal',['Clean','Twin stripe','Outboard'],demo)
  s+='<p>Drag the car to rotate</p>'
@@ -99,7 +99,7 @@ function render(keep=false){
  actions=[];main.className=['settings','pause','end'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s='<small>/// &nbsp; CROSSBAR &nbsp; / &nbsp; LOCAL</small>'
- if(screen==='home')s='<small>/// &nbsp; MOTOR SPORTS &nbsp; / &nbsp; 01</small><h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage')})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>V 0.1.0 &nbsp; / &nbsp; '+arenas[o.arena]+'<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage')})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>V 0.2.0 &nbsp; / &nbsp; '+arenas[o.arena]+'<br>'+updates()+'</footer>'
  else if(screen==='end'){
  s+='<h2>'+(game.score[0]>game.score[1]?'Azure':'Coral')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ff8463':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)

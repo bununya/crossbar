@@ -29,3 +29,8 @@ input[type=range]{width:78%}output{float:right}
 #fps{left:.6em;right:auto;top:.5em}#fps:empty{display:none}
 table{width:100%;font-size:.8em;text-align:center;border-spacing:0 .4em}td{padding:.7em;background:#263852}th{color:#b8c7db}
 @media(max-height:650px){body{font-size:14px}button{padding:.48em}h1{margin-bottom:3vh}}
+.home h1{display:flex;align-items:center;font-size:4.25vw}
+.home h1:before{content:"";width:4vw;height:4vw;background:url(badge.png) center/contain no-repeat;margin-right:.6vw}
+button:active{transform:scale(.975)}
+.home button:hover{transform:translateX(.2em)}
+#toast:not(:empty),tr{animation:enter .2s ease-out}

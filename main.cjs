@@ -8,7 +8,7 @@ try{sync=JSON.parse(fs.readFileSync(prefs,'utf8')).sync}catch{}
 if(!sync){app.commandLine.appendSwitch('disable-gpu-vsync');app.commandLine.appendSwitch('disable-frame-rate-limit')}
 let win
 app.whenReady().then(()=>{
- win=new BrowserWindow({title:'Crossbar',width:1280,height:720,minWidth:800,minHeight:500,backgroundColor:'#0a182a',show:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:!smoke}})
+ win=new BrowserWindow({icon:path.join(__dirname,'badge.png'),title:'Crossbar',width:1280,height:720,minWidth:800,minHeight:500,backgroundColor:'#0a182a',show:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:!smoke}})
  win.removeMenu()
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
  win.webContents.on('will-navigate',e=>e.preventDefault())

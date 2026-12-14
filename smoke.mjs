@@ -18,5 +18,5 @@ export async function run({api,o,start,home,show,demo,get}){
  for(let k of ['KeyW','ArrowUp','ShiftLeft','ArrowLeft'])key(k,false)
  for(let i of [1,2]){Object.assign(o,{duo:false,free:false,arena:i,mode:'teams',limit:1});start();get().wait=0;await until(()=>get().phase==='live','Kickoff')}
  await snap('solo')
- get().ball.p.set(0,2,-46.5);await until(()=>get().phase==='goal','Scoring');console.log('goal',get().phase);key('Space');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',get().phase);await snap('end')
+ get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',get().phase);key('Space');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',get().phase);await snap('end')
 }

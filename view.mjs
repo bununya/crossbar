@@ -24,7 +24,7 @@ void main(){
  if(aa>1.)f=.5*f+.25*(texture2D(img,v-dir*.5).rgb+texture2D(img,v+dir*.5).rgb);
  c=mix(c,f,.78);}
  float z=texture2D(depth,v).x;
- for(int i=0;i<8;i++){
+ if(ao>0.||bloom>0.)for(int i=0;i<8;i++){
  vec2 off=vec2(cos(float(i)*.7854),sin(float(i)*.7854))*px;
  if(bloom>0.)c+=max(vec3(0.),texture2D(img,v+off*5.).rgb-.87)*.03*bloom;
  if(ao>0.){float gap=z-texture2D(depth,v+off*4.).x;c*=1.-.028*smoothstep(.00004,.0006,gap)*(1.-smoothstep(.001,.012,gap));}
@@ -55,7 +55,7 @@ export function build(m,o,looks){
  if(scene){scene.traverse(a=>{a.geometry?.dispose();if(a.material){a.material.map?.dispose();a.material.dispose()}a.shadow?.dispose()});scene.environment?.dispose()}
  scene=new T.Scene();config=o;game=m;particles=[];shadows=[];orbit=0
  renderer.shadowMap.enabled=!!o.shadows;renderer.shadowMap.type=T.PCFShadowMap
- stadium(scene,o)
+ stadium(scene,o);initTracks()
  if(o.reflections){
  let a=document.createElement('canvas');a.width=o.reflections*256;a.height=a.width/2
  let c=a.getContext('2d'),grad=c.createLinearGradient(0,0,0,a.height)
@@ -69,14 +69,72 @@ export function build(m,o,looks){
  for(let i=0;i<=cars.length;i++){
  let a=mesh(scene,new T.CircleGeometry(1,24),new T.MeshBasicMaterial({color:0x051728,transparent:true,opacity:.34,depthWrite:false}));a.rotation.x=-PI/2;shadows.push(a)
  }
- ring=mesh(scene,new T.RingGeometry(1.42,1.52,36),new T.MeshBasicMaterial({color:0xfffbee}));ring.rotation.x=-PI/2
+ ring=mesh(scene,new T.RingGeometry(3.12,3.26,36),new T.MeshBasicMaterial({color:0xfffbee}));ring.rotation.x=-PI/2
  pads=m.pads.map(p=>{
- let r=p.big?1.32:.78,t=mesh(scene,new T.RingGeometry(r*.62,r,20),new T.MeshBasicMaterial({color:0xffc248}),p.p.x,.036,p.p.z);t.rotation.x=-PI/2
- if(p.big)mesh(t,new T.OctahedronGeometry(.5),0xffbe25,0,0,.85)
+ let r=p.big?3.1:1.68,t=mesh(scene,new T.RingGeometry(r*.62,r,20),new T.MeshBasicMaterial({color:0xffc248}),p.p.x,.036,p.p.z);t.rotation.x=-PI/2
+ if(p.big)mesh(t,new T.OctahedronGeometry(1.1),0xffbe25,0,0,.85)
  return t})
- cams=[0,1].map(()=>new T.PerspectiveCamera(65,1,.055,240))
+ cams=[0,1].map(()=>new T.PerspectiveCamera(65,1,.09,900))
  resize()
 }
+let tracks,cursor,previous,meters,scorePulse,lastScore
+function initTracks(){
+ tracks=mesh(scene,new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({color:0x102126,transparent:true,opacity:.55,depthWrite:false}))
+ scene.remove(tracks)
+ tracks=new T.InstancedMesh(tracks.geometry,tracks.material,600)
+ tracks.frustumCulled=false;tracks.count=0;scene.add(tracks)
+ previous=new Map();cursor=0;meters=[];scorePulse=[0,0];lastScore=[0,0]
+}
+function skid(c){
+ if(!c.slide||!c.ground||c.p.y>.69||c.v.length()<4){previous.delete(c);return}
+ const f=forward(c),side=f.clone().cross(new V(0,1,0)),last=previous.get(c)
+ const axle=c.p.clone().addScaledVector(f,-1.12)
+ if(last&&last[0].distanceTo(axle)<.25)return
+ if(last&&last[0].distanceTo(axle)<9)for(let s of [-.98,.98]){
+  const a=last[0].clone().addScaledVector(last[1],s),b=axle.clone().addScaledVector(side,s)
+  const strip=new T.Object3D()
+  strip.position.lerpVectors(a,b,.5);strip.position.y=.033
+  strip.rotation.order='YXZ';strip.rotation.y=Math.atan2(b.x-a.x,b.z-a.z);strip.rotation.x=-PI/2
+  strip.scale.set(.315,a.distanceTo(b)+.085,1);strip.updateMatrix()
+  tracks.setMatrixAt(cursor,strip.matrix);cursor=(cursor+1)%600
+  tracks.count=Math.min(600,tracks.count+1);tracks.instanceMatrix.needsUpdate=true
+ }
+ previous.set(c,[axle,side])
+}
+function panel(x,y,w,h,r,color){
+ ctx.beginPath();ctx.roundRect(x-w/2,y-h/2,w,h,r);ctx.fillStyle=color;ctx.fill()
+}
+function digits(value,x,y,size,color='#fff'){
+ ctx.font='900 '+size+'px Arial';ctx.textAlign='left';ctx.textBaseline='alphabetic'
+ let m=ctx.measureText(value);ctx.fillStyle=color
+ ctx.fillText(value,x+(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2,y+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2)
+}
+function overlay(m,c,i,w,h,u,clock,replay,delta){
+ ctx.save();ctx.translate(w/2,33*u);ctx.scale(u,u)
+ panel(0,2,198,43,12,'#02091255');panel(0,0,198,43,12,'#091728f7')
+ digits(clock,0,0,21)
+ for(let j=0;j<2;j++){
+  let x=j?73:-73,q=scorePulse[j]
+  panel(x,0,46,35,8,j?'#d6462e':'#0973d7')
+  digits(m.score[j],x,0,(m.score[j]>9?19:24)*(1+.19*q))
+ }
+ ctx.restore()
+ if(replay)return
+ let a=meters[i]??={level:c.fuel,prev:c.fuel,flash:0}
+ if(c.fuel>a.prev)a.flash=1
+ a.prev=c.fuel;a.flash=Math.max(0,a.flash-delta*2.7)
+ a.level+=(c.fuel-a.level)*(1-Math.exp(-delta*(c.fuel>a.level?11:32)))
+ ctx.save();ctx.translate(w-67*u,h-65*u);ctx.scale(u,u)
+ ctx.beginPath();ctx.arc(0,0,45,0,PI*2);ctx.fillStyle='#071626d9';ctx.fill()
+ ctx.lineCap='round'
+ const arc=(r,end,col,width)=>{ctx.beginPath();ctx.arc(0,0,r,2.34,2.34+4.745*end);ctx.strokeStyle=col;ctx.lineWidth=width;ctx.stroke()}
+ arc(39,1,'#3c4e60',6);arc(39,a.level/100,a.level>20?'#ffcc4e':'#ff6147',6)
+ digits(Math.round(a.level),0,-3,26+3*a.flash)
+ digits('BOOST',0,22,9,'#ffdb7c')
+ if(a.flash){ctx.globalAlpha=a.flash;arc(47+8*(1-a.flash),1,'#ffe697',2)}
+ ctx.restore()
+}
+
 let shake=0
 const bits=new T.BoxGeometry(.12,.12,.27)
 export function burst(type,c){
@@ -99,9 +157,15 @@ export function draw(delta,preview,inputs,replay){
  ctx.clearRect(0,0,W,H)
  let b=replay?.at(-1)||m.ball
  ball.position.copy(b.p);ball.quaternion.copy(b.q);ring.position.set(b.p.x,.04,b.p.z)
+ for(let j=0;j<2;j++){
+ scorePulse[j]=m.score[j]!==lastScore[j]?1:Math.max(0,scorePulse[j]-delta*2.4)
+ lastScore[j]=m.score[j]
+ }
+ if(m.phase==='kick'){tracks.count=cursor=0;previous.clear()}
  shake*=Math.exp(-delta*6)
  cars.forEach((a,i)=>{
  let c=replay?.[i]||m.cars[i];a.position.copy(c.p);a.quaternion.copy(c.q)
+ if(!preview&&!replay&&delta)skid(c)
  a.wheels.forEach(w=>{w.rotation.order='YXZ';w.rotation.x=-c.travel*2.36;w.rotation.y=w.position.z<0?-c.steer*.41:0})
  a.body.position.y=c.ground?Math.sin(c.travel*2)*.018:-.065
  a.body.rotation.z=-c.steer*.045
@@ -109,20 +173,23 @@ export function draw(delta,preview,inputs,replay){
  if(c.boost&&!replay&&delta)burst('jet',c)
  })
  shadows.forEach((a,i)=>{let p=(cars[i]||ball).position;a.visible=!!o.shadows;a.position.set(p.x,.021,p.z);a.scale.setScalar(i===cars.length?1:1.56);a.material.opacity=.35/(1+p.y*.24)})
- pads.forEach((a,i)=>{a.visible=!m.pads[i].t;a.rotation.z=t;if(a.children.length)a.children[0].position.z=.84+.16*Math.sin(3*t)})
+ pads.forEach((a,i)=>{let k=m.pads[i].t
+ a.visible=k<.25;a.scale.setScalar(Math.max(.01,1-k*4));a.rotation.z=t;if(a.children.length)a.children[0].position.z=1.6+.24*Math.sin(3*t)})
  particles=particles.filter(a=>{a.position.addScaledVector(a.v,delta);a.rotation.x+=delta*8;a.v.y-=delta*17;if((a.life-=delta)<=0){scene.remove(a);return false}return true})
  let split=!preview&&m.o.duo,vert=split&&o.split===0,w=W/(vert?2:1),h=H/(split&&!vert?2:1)
  let rw=target.width*w/W,rh=target.height*h/H
- renderer.setRenderTarget(target);renderer.setScissorTest(true)
+ const direct=!o.aa&&!o.ao&&!o.bloom&&!o.motion
+ renderer.setRenderTarget(direct?null:target);renderer.setScissorTest(true)
+ renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=!!o.shadows
  for(let i=0;i<(split?2:1);i++){
- let cam=cams[i],c=m.cars[i],v=inputs[i]||{},speed=c.v.length()/35
+ let cam=cams[i],c=m.cars[i],v=inputs[i]||{},speed=c.v.length()/72
  cam.aspect=w/h;cam.fov=preview?34:o.fov+speed*6;cam.clearViewOffset()
  if(preview){
  let angle=orbit+.84+Math.sin(t*.19)*.24
  cam.position.set(Math.sin(angle)*7.7,2.58,-Math.cos(angle)*7.7).add(c.p)
  cam.lookAt(c.p.clone().add(new V(0,.16,0)));cam.setViewOffset(w,h,-w*.193,0,w,h)
  }else if(replay){
- cam.position.set(15,11,Math.sign(m.ball.p.z)*25);cam.lookAt(b.p);cam.ready=false
+ cam.position.set(32,20,Math.sign(m.ball.p.z)*120);cam.lookAt(b.p);cam.ready=false
  }else{
  let f=forward(c);f.y=0;f.normalize()
  if(v.ball&&!v.rear){let d=b.p.clone().sub(c.p);d.y=0;if(d.length()>1.5)f.copy(d.normalize())}
@@ -130,7 +197,7 @@ export function draw(delta,preview,inputs,replay){
  let pos=c.p.clone().addScaledVector(f,-o.distance-speed*1.5)
  pos.y+=o.height
  if(v.look){pos.sub(c.p).applyAxisAngle(new V(0,1,0),-v.look*1.65).add(c.p)}
- pos.y=clamp(pos.y+(v.pitch||0)*3*(o.invert?-1:1),.65,19.4)
+ pos.y=clamp(pos.y+(v.pitch||0)*3*(o.invert?-1:1),.65,63.4)
  for(let j=0;j<3;j++){let [d,n]=boundary(pos,.35);if(d<.35)pos.addScaledVector(n,.35-d)}
  let dest=c.p.clone().addScaledVector(f,3);dest.y+=o.angle*.1+(v.ball?clamp((b.p.y-c.p.y)*.55,0,6):0)
  if(!cam.ready){cam.position.copy(pos);cam.aim=dest;cam.ready=true}
@@ -140,30 +207,25 @@ export function draw(delta,preview,inputs,replay){
  }
  cam.updateProjectionMatrix()
  let x=vert?i*rw:0,y=split&&!vert?(1-i)*rh:0
- renderer.setViewport(x,y,rw,rh);renderer.setScissor(x,y,rw,rh);renderer.render(scene,cam)
+ if(!direct){
+  target.viewport.set(x,y,rw,rh);target.scissor.set(x,y,rw,rh);target.scissorTest=true;renderer.setRenderTarget(target)
+ }else{renderer.setViewport(x,y,rw,rh);renderer.setScissor(x,y,rw,rh)}
+ renderer.render(scene,cam)
  if(preview)continue
  ctx.save();ctx.translate(vert?i*w:0,split&&!vert?i*h:0);ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip()
  let u=clamp(Math.min(w/630,h/410),.68,1.35)
  cars.forEach((a,k)=>{if(i===k)return;let [x,y,back]=project(a.position.clone().add(new V(0,2.38,0)),cam,w,h);if(!back)label(m.cars[k].name,x,y,12*u,teams[m.cars[k].team],true)})
  let [bx,by,back]=project(b.p,cam,w,h)
  if(back||bx<0||bx>w||by<0||by>h)label(back?'▼ BALL':bx<0?'◀ BALL':bx>w?'BALL ▶':'▲ BALL',back?w/2:clamp(bx,60,w-60),back?h-42:clamp(by,46,h-35),15*u,'#ffe184',true)
- if(!replay){
- let x=w-67*u,y=h-66*u
- ctx.lineWidth=7*u
- for(let k=0;k<2;k++){ctx.beginPath();ctx.strokeStyle=k?(c.fuel>25?'#ffc54a':'#ff6439'):'#122038ce';ctx.arc(x,y,39*u,2.35,2.35+4.73*(k?c.fuel/100:1));ctx.stroke()}
- label(Math.ceil(c.fuel),x,y,29*u);label('BOOST',x,y+27*u,10*u)
- label(c.name+'   /   '+(v.ball?'BALL CAM':'CHASE')+(speed>.95?'   •   MAX':''),100*u,h-29*u,13*u,teams[c.team],true)
- }
  let clock=m.ot?'OT':!isFinite(m.clock)?'∞':Math.floor(Math.ceil(m.clock)/60)+':'+String(Math.ceil(m.clock)%60).padStart(2,'0')
- label(clock,w/2,30*u,23*u,'white',true)
- for(let j=0;j<2;j++)label(m.score[j],w/2+(j?62:-62)*u,30*u,25*u,teams[j],true)
- if(m.phase==='kick')label(Math.ceil(m.wait),w/2,h*.36,71*u,'#ffcf54')
- if(m.phase==='goal')label(replay?'REPLAY    /    SPACE TO SKIP':m.scorer+' SCORES',w/2,h*.26,22*u,'#ffe280',true)
+ overlay(m,c,i,w,h,u,clock,replay,delta)
+ if(m.phase==='kick')label(Math.ceil(m.wait),w/2,h*.36,(63+15*(m.wait%1)**4)*u,'#ffcf54')
+ if(m.phase==='goal')label(replay?'REPLAY    /    SPACE TO SKIP':m.scorer+' SCORES',w/2,h*.26,(22+6*Math.max(0,m.wait-3.55))*u,'#ffe280',true)
  ctx.restore()
  }
- renderer.setScissorTest(false);renderer.setRenderTarget(null);renderer.setViewport(0,0,target.width,target.height)
+ renderer.setRenderTarget(null);renderer.setScissorTest(false);renderer.setViewport(0,0,target.width,target.height)
  for(let key of ['aa','ao','bloom'])fx.uniforms[key].value=+o[key]
- fx.uniforms.blur.value=o.motion?m.cars[0].v.length()/35:0
- renderer.render(screen,ortho)
+ fx.uniforms.blur.value=o.motion?m.cars[0].v.length()/72:0
+ if(!direct)renderer.render(screen,ortho)
  if(split){ctx.fillStyle='#101727';ctx.fillRect(vert?w-2:0,vert?0:h-2,vert?4:W,vert?H:4)}
 }
