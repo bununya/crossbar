@@ -1,6 +1,6 @@
 import * as T from './three.module.js'
 import {car,football,stadium,mesh,teams,PI} from './models.mjs'
-import {V,forward,clamp,boundary} from './physics.mjs'
+import {R,HALF,OFFSET,center,floorHeight,V,forward,clamp,boundary} from './physics.mjs'
 const renderer=new T.WebGLRenderer({powerPreference:'high-performance'})
 document.body.prepend(renderer.domElement)
 const hud=document.querySelector('#hud'),ctx=hud.getContext('2d')
@@ -51,11 +51,33 @@ function label(txt,x,y,size,color='white',bg=false){
  if(bg){let w=ctx.measureText(txt).width+18;ctx.fillStyle='#081727da';ctx.fillRect(x-w/2,y-size*.79,w,size*1.58)}
  ctx.shadowColor='#041222ad';ctx.shadowBlur=4;ctx.fillStyle=color;ctx.fillText(txt,x,y);ctx.shadowBlur=0
 }
+let boxes=[],sphereLines
+function buildOverlay(m){
+ boxes=[];sphereLines=null
+ if(!config.hitboxes)return
+ function line(geometry,color){
+  const mat=new T.LineBasicMaterial({color,transparent:true,opacity:.94,depthTest:false,depthWrite:false,fog:false})
+  const wire=new T.LineSegments(geometry,mat)
+  wire.renderOrder=1000;scene.add(wire)
+  return wire
+ }
+ const cube=new T.BoxGeometry(HALF.x*2,HALF.y*2,HALF.z*2)
+ const edges=new T.EdgesGeometry(cube);cube.dispose()
+ boxes=m.cars.map(()=>line(edges,0xffed52))
+ const vertices=[]
+ for(let axis=0;axis<3;axis++)for(let j=0;j<64;j++)for(let step=0;step<2;step++){
+  const p=[0,0,0],angle=(j+step)*PI/32
+  p[(axis+1)%3]=Math.cos(angle)*R;p[(axis+2)%3]=Math.sin(angle)*R
+  vertices.push(...p)
+ }
+ sphereLines=line(new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(vertices,3)),0x73ffff)
+}
+
 export function build(m,o,looks){
  if(scene){scene.traverse(a=>{a.geometry?.dispose();if(a.material){a.material.map?.dispose();a.material.dispose()}a.shadow?.dispose()});scene.environment?.dispose()}
  scene=new T.Scene();config=o;game=m;particles=[];shadows=[];orbit=0
  renderer.shadowMap.enabled=!!o.shadows;renderer.shadowMap.type=T.PCFShadowMap
- stadium(scene,o);grass=scene.getObjectByName('Grass');initTracks();makeMotes(m)
+ stadium(scene,o);grass=scene.getObjectByName('Grass');initTracks();makeMotes(m);buildOverlay(m)
  if(o.reflections){
  let a=document.createElement('canvas');a.width=o.reflections*256;a.height=a.width/2
  let c=a.getContext('2d'),grad=c.createLinearGradient(0,0,0,a.height)
@@ -88,7 +110,7 @@ function initTracks(){
 function skid(c){
  if(!c.slide||!c.ground||c.p.y>.69||c.v.length()<4){previous.delete(c);return}
  const f=forward(c),side=f.clone().cross(new V(0,1,0)),last=previous.get(c)
- const axle=c.p.clone().addScaledVector(f,-1.29)
+ const axle=c.p.clone().addScaledVector(f,-.86)
  if(last&&last[0].distanceTo(axle)<.25)return
  if(last&&last[0].distanceTo(axle)<9)for(let s of [-1.12,1.12]){
   const a=last[0].clone().addScaledVector(last[1],s),b=axle.clone().addScaledVector(side,s)
@@ -197,6 +219,7 @@ export function draw(delta,preview,inputs,replay){
  const o=config,m=game,t=performance.now()/1000,W=hud.width,H=hud.height
  ctx.clearRect(0,0,W,H)
  let b=replay?.at(-1)||m.ball
+ if(sphereLines)sphereLines.position.copy(b.p)
  ball.position.copy(b.p);ball.quaternion.copy(b.q);ring.position.set(b.p.x,.04,b.p.z)
  for(let j=0;j<2;j++){
  scorePulse[j]=m.score[j]!==lastScore[j]?1:Math.max(0,scorePulse[j]-delta*2.4)
@@ -205,7 +228,8 @@ export function draw(delta,preview,inputs,replay){
  if(m.phase==='kick'){tracks.count=cursor=0;previous.clear()}
  shake*=Math.exp(-delta*6)
  cars.forEach((a,i)=>{
- let c=replay?.[i]||m.cars[i];a.position.copy(c.p).addScaledVector(new V(0,1,0).applyQuaternion(c.q),.0744);a.quaternion.copy(c.q)
+ let c=replay?.[i]||m.cars[i];a.position.copy(c.p).add(new V(0,.6944-floorHeight,OFFSET.z).applyQuaternion(c.q));a.quaternion.copy(c.q)
+ if(boxes[i]){boxes[i].position.copy(center(c));boxes[i].quaternion.copy(c.q)}
  if(!preview&&!replay&&delta)skid(c)
  a.wheels.forEach(w=>{w.rotation.order='YXZ';w.rotation.x=-c.travel*2.11;w.rotation.y=w.position.z<0?-c.steer*.41:0})
  a.body.position.y=c.ground?Math.sin(c.travel*2)*.018:-.065

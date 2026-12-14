@@ -37,6 +37,99 @@ function align(c,n,weight=1){
  let q=new Q().setFromUnitVectors(up(c),n)
  c.q.premultiply(new Q().slerp(q,weight)).normalize()
 }
+// Crossbar uses 32 uu per unit, Y up and -Z forward. Fennec/Octane dimensions
+// and collision margin from thecosmicskye/RocketGPU include/rocketgpu/rocketgpu.h.
+export const HALF=new V(84.19941+2.5,36.159073+2.5,118.00738+2.5).divideScalar(64)
+export const OFFSET=new V(0,20.754988,-13.87566).divideScalar(32)
+export const center=c=>OFFSET.clone().applyQuaternion(c.q).add(c.p)
+export const floorHeight=17.01/32
+const extents=HALF.toArray()
+const axes=c=>[X,Y,Z].map(v=>v.clone().applyQuaternion(c.q))
+const span=(axes,n)=>extents.reduce((s,v,i)=>s+v*abs(axes[i].dot(n)),0)
+// Separating axes of two oriented boxes, including edge vs edge contacts.
+export function overlap(a,b){
+ if(a.p.distanceToSquared(b.p)>49)return
+ const A=axes(a),B=axes(b),d=center(b).sub(center(a))
+ let depth=Infinity,normal
+ for(const n of [...A,...B,...A.flatMap(u=>B.map(v=>u.clone().cross(v)))]){
+  if(n.lengthSq()<1e-9)continue
+  n.normalize()
+  const gap=d.dot(n),penetration=span(A,n)+span(B,n)-abs(gap)
+  if(penetration<=0)return
+  if(penetration<depth){depth=penetration;normal=n.clone().multiplyScalar(gap<0?-1:1)}
+ }
+ return {depth,normal}
+}
+// Measured full-lock curvature in inverse uu, RLBot Useful Game Values.
+export function curvature(v){
+ v=abs(v)
+ if(v<500)return .0069-5.84e-6*v
+ if(v<1000)return .00561-3.26e-6*v
+ if(v<1500)return .0043-1.95e-6*v
+ if(v<1750)return .003025-1.1e-6*v
+ return .0018-4e-7*v
+}
+export function throttle(v){
+ v=abs(v)
+ return v<1400?1600-1440*v/1400:Math.max(0,16*(1410-v))
+}
+function tires(c,speed,gas,steer,f,n){
+ const v=speed*32,hand=c.hand,side=f.clone().cross(n)
+ const a=c.boost?1:gas
+ const braking=v*a<0,coast=abs(a)<.01
+ let accel=throttle(v)*a
+ if(braking||coast){
+  const stop=braking?3500:525
+  accel=-sign(v)*Math.min(stop*(1-hand),abs(v)/dt)
+ }
+ if(c.boost)accel+=2975/3
+ const yaw=-steer*v*curvature(v)*(1+hand*1.12)*dt
+ const lateral=c.v.dot(side)*Math.exp(-dt*(26-24.2*hand))
+ c.v.addScaledVector(side,lateral-c.v.dot(side)).addScaledVector(f,accel*dt/32)
+ // Normal grip carries momentum round the arc. Sliding rotates the chassis first.
+ c.v.applyAxisAngle(n,yaw*(1-hand)*.89)
+ rotate(c,Y,yaw)
+ c.travel+=speed*dt
+}
+// Angular velocity in local axes, based on Sam Mish's aerial control measurements.
+function airTurn(c,pitch,steer,roll){
+ const w=c.omega
+ if(c.pitchLock>0)pitch=0
+ w.x-=dt*(12.146*pitch+2.7982*(1-abs(pitch))*w.x)
+ w.y-=dt*(8.9196*steer+1.8865*(1-abs(steer))*w.y)
+ w.z-=dt*(36.0796*roll+4.4717*w.z)
+ w.clampLength(0,5.5)
+ const rate=w.length()
+ if(rate>1e-7)rotate(c,w.clone().divideScalar(rate),rate*dt)
+}
+function dodge(c,pitch,side,speed){
+ const length=hypot(pitch,side)
+ let front=pitch/length,right=side/length
+ if(abs(front)<.1)front=0
+ if(abs(right)<.1)right=0
+ const reverse=front*(abs(speed)<100/32?1:sign(speed))<0
+ const ratio=abs(speed)/71.875
+ const nose=flat(forward(c)).normalize(),lateral=nose.clone().cross(Y)
+ c.v.addScaledVector(nose,front*15.625*(reverse?(1+1.5*ratio)*16/15:1))
+ c.v.addScaledVector(lateral,right*15.625*(1+.9*ratio))
+ c.axis=new V(-front,0,-right).normalize()
+ c.flip=.65;c.pitchLock=.95;c.omega.setScalar(0)
+}
+function flipStep(c,pitch){
+ const t=.65-c.flip
+ // Smooth torque onset and release, with opposite pitch cancelling the pitch component.
+ const scale=u=>u-Math.sin(2*Math.PI*u)*.085
+ const da=2*Math.PI*(scale(Math.min(1,(t+dt)/.65))-scale(t/.65))
+ const a=c.axis.clone()
+ if(a.x*pitch>0)a.x*=1-abs(pitch)
+ const length=a.length()
+ if(length>0)rotate(c,a.normalize(),da*length)
+ c.omega.copy(a).multiplyScalar(da*length/dt)
+ if(t>=.15&&(t<.21||c.v.y<0))c.v.y*=.65
+ c.flip=Math.max(0,c.flip-dt)
+ if(c.flip<1e-6){c.flip=0;c.omega.setScalar(0)}
+}
+
 export class Match{
  constructor(opts={},event=()=>{}){
  this.o={mode:'duel',...opts};this.event=event;this.clock=opts.free||!+opts.minutes?Infinity:+opts.minutes*60
@@ -51,8 +144,8 @@ export class Match{
  let slots=[0,0]
  for(let c of this.cars){
  let i=slots[c.team]++,s=c.team?-1:1
- c.p.set(i?64*s:0,.62,s*(i?80:112));c.q.setFromAxisAngle(Y,c.team?Math.PI:0);c.v.setScalar(0)
- Object.assign(c,{fuel:this.o.free||this.o.unlimited?100:45,recover:0,hold:0,held:false,ground:true,lock:0,flip:0,jumps:0,think:0,input:{},boost:false,slide:false,air:0,prev:false,travel:0,hit:0,steer:0})
+ c.p.set(i?64*s:0,floorHeight,s*(i?80:112));c.q.setFromAxisAngle(Y,c.team?Math.PI:0);c.v.setScalar(0)
+ Object.assign(c,{fuel:this.o.free||this.o.unlimited?100:100/3,extra:0,omega:new V(),pitchLock:0,hand:0,boostTicks:0,recover:0,hold:0,held:false,ground:true,lock:0,flip:0,jumps:0,think:0,input:{},boost:false,slide:false,air:0,prev:false,travel:0,hit:0,steer:0})
  }
  this.ball={p:new V(0,R,0),v:new V(),spin:new V(),q:new Q()}
  this.last=this.before=null;this.won=false;this.phase=this.o.free?'live':'kick';this.wait=3;this.pads.forEach(p=>p.t=0)
@@ -104,24 +197,25 @@ export class Match{
  }
  drive(c,i){
  let {gas=0,steer=0,roll=0}=i,f=forward(c),n=up(c),speed=f.dot(c.v),jump=i.jump&&!c.prev
- c.prev=!!i.jump;c.steer=steer;c.lock-=dt;c.hit-=dt;c.slide=c.ground&&i.slide
- c.boost=!!(i.boost&&c.fuel>0)
+ c.prev=!!i.jump;c.steer=steer;c.lock-=dt;c.hit-=dt;c.extra-=dt;c.slide=c.ground&&i.slide
+ const pitch=clamp(i.nose??gas,-1,1)
+ roll=clamp(roll,-1,1)
+ c.hand=clamp(c.hand+(i.slide?5:-2)*dt,0,1)
+ c.pitchLock=Math.max(0,c.pitchLock-dt)
+ if(i.boost&&!c.boost&&c.fuel>0)c.boostTicks=12
+ c.boost=!!((i.boost||c.boostTicks>0)&&c.fuel>0)
+ c.boostTicks=Math.max(0,c.boostTicks-1)
  if(this.o.free||this.o.unlimited)c.fuel=100
- else if(c.boost)c.fuel=Math.max(0,c.fuel-33.333*dt)
+ else if(c.boost)c.fuel=Math.max(0,c.fuel-100/3*dt)
  if(c.recover>0){
   c.recover=Math.max(0,c.recover-dt)
   let t=1-c.recover/.36
   c.q.slerpQuaternions(c.from,c.to,t*t*(3-2*t))
-  c.p.y=.62+Math.sin(t*Math.PI)*.8
+  c.p.y=floorHeight+Math.sin(t*Math.PI)*.8
   c.ground=!c.recover;c.boost=false;return
  }
  if(c.ground){
- let side=f.clone().cross(n)
- c.v.addScaledVector(side,-side.dot(c.v)*(i.slide?1.9:11)*dt)
- let turn=(3.85-abs(speed)*.039)*(i.slide?1.55:1)*clamp(abs(speed)/5+.25,.25,1)
- rotate(c,Y,-steer*turn*(speed<-1?-1:1)*dt)
- if(speed*gas<0||abs(speed)<(gas>0?44:26))c.v.addScaledVector(f,gas*(speed*gas<0?100:50)*dt)
- c.v.multiplyScalar(1-dt*(gas?.24:1.32));c.travel+=speed*dt
+ tires(c,speed,gas,steer,f,n)
  if(jump){
   c.v.addScaledVector(n,impulse);c.ground=false;c.jumps=1;c.lock=.09
   c.held=true;c.hold=0;c.air=0;this.event('jump',c)
@@ -131,19 +225,14 @@ export class Match{
  if(!i.jump)c.held=false
  if(jump&&(c.jumps===0||c.jumps===1&&c.air<=1.25+c.hold)){
   c.jumps=2
-  if(hypot(gas,steer)>.5){
-   c.axis=new V(-gas,0,-steer).normalize();c.flip=.65
-   const dir=new V(steer,0,-gas).normalize().applyQuaternion(c.q)
-   c.v.addScaledVector(flat(dir).normalize(),15.625)
-  }else c.v.addScaledVector(n,impulse)
+  const lateral=steer+roll
+  if(hypot(pitch,lateral)>.5)dodge(c,pitch,lateral,speed)
+  else c.v.addScaledVector(n,impulse)
   this.event('flip',c)
  }
- if(c.flip>0){
-  rotate(c,c.axis,Math.min(dt,c.flip)*Math.PI*2/.65);c.flip-=dt
-  if(c.flip<.5&&(c.flip>.44||c.v.y<0))c.v.y*=.65
- }else{
-  rotate(c,X,-gas*dt*2.45);rotate(c,Y,-steer*dt*2.8);rotate(c,Z,-roll*dt*4)
- }
+ if(c.flip>0)flipStep(c,pitch)
+ else airTurn(c,pitch,steer,roll)
+ c.v.addScaledVector(f,dt*((c.boost?3175/3:0)+gas*200/3)/32)
  }
  if(c.jumps===1){
   if(c.air<3*dt)c.v.addScaledVector(n,-325/32*dt)
@@ -151,15 +240,19 @@ export class Match{
    c.v.addScaledVector(n,1458.333/32*dt);c.hold+=dt
   }
  }
- if(c.boost)c.v.addScaledVector(f,dt*31)
  c.v.y-=GRAV*dt;c.v.clampLength(0,71.875);c.p.addScaledVector(c.v,dt)
- let [d,normal]=boundary(c.p,.62)
- let stick=c.ground&&c.lock<=0&&d<.82&&(normal.y>.6||c.v.length()>7)
- if(d<.62||stick){
- c.p.addScaledVector(normal,.62-d)
+ let [d,normal]=boundary(c.p,floorHeight)
+ if(c.ground&&normal.y<=-.95&&d<.82){
+  // Carry horizontal momentum off the upper ramp without spending a jump.
+  c.v.y=0;c.q.premultiply(new Q().setFromUnitVectors(up(c),new V(0,-1,0)))
+  c.ground=false;c.jumps=0;c.lock=.1
+ }
+ let stick=c.ground&&c.lock<=0&&d<.82&&(normal.y>.6||normal.y>-.95&&c.v.length()>7)
+ if(d<floorHeight||stick){
+ c.p.addScaledVector(normal,floorHeight-d)
  let vn=c.v.dot(normal)
  if(stick||vn<0)c.v.addScaledVector(normal,-vn)
- if(c.lock<=0&&(normal.y>.6||stick||n.dot(normal)>.25&&c.v.length()>7)){
+ if(c.lock<=0&&(normal.y>.6||stick||n.dot(normal)>.25&&normal.y>-.95&&c.v.length()>7)){
  if(normal.y>.999&&n.y<.25&&!stick){
   c.from=c.q.clone();c.to=c.q.clone()
   const axis=flat(f).normalize()
@@ -168,9 +261,21 @@ export class Match{
   else c.to.premultiply(new Q().setFromUnitVectors(n,Y))
   c.recover=.36;c.ground=false;c.v.setScalar(0)
  }else{align(c,normal,n.dot(normal)>.992?1:.15);c.ground=true}
- c.air=0;c.jumps=0;c.flip=0
+ c.air=0;c.jumps=0;c.flip=0;c.pitchLock=0;c.omega.setScalar(0)
  }else c.ground=false
  }else c.ground=false
+ // Keep a sideways chassis out of boards and posts. Ground ride height
+ // is set by suspension, while other contacts use projected box extents.
+ const mid=center(c)
+ const [clear,face]=boundary(mid,Math.max(HALF.x,HALF.z))
+ if(clear<2.5&&abs(face.y)<.01&&up(c).dot(face)<.8){
+  const depth=span(axes(c),face)-clear
+  if(depth>0){
+   c.p.addScaledVector(face,depth)
+   const incoming=c.v.dot(face)
+   if(incoming<0)c.v.addScaledVector(face,-1.12*incoming)
+  }
+ }
  if(c.p.y<5.15&&c.fuel<100)for(let pad of this.pads)if(!pad.t&&hypot(c.p.x-pad.p.x,c.p.z-pad.p.z)<(pad.big?6.5:4.5)){
  pad.t=pad.big?10:4;c.fuel=pad.big?100:Math.min(100,c.fuel+12);this.event('pad',c)
  }
@@ -178,12 +283,30 @@ export class Match{
  touch(c,n){
  let b=this.ball,s=c.team?-1:1
  let save=b.p.z*s>96&&b.v.z*s>4&&abs(b.p.x+b.v.x*(L*s-b.p.z)/b.v.z)<G
- if(c.ground&&b.p.y<R+.45)n.setY(n.y*.235).normalize()
- const approach=Math.max(0,c.v.clone().sub(b.v).dot(n))
- const kick=approach*(1.06+.31*clamp(approach/55,0,1))
- b.v.addScaledVector(n,kick);b.v.clampLength(0,187.5)
- b.spin.addScaledVector(n.clone().cross(c.v),.36).clampLength(0,28)
- c.v.addScaledVector(n,-kick*.19)
+ // Rigid contact with a 6:1 car/ball mass ratio. Include the surface velocity
+ // of both rotating bodies, then apply the additional centre-directed impulse.
+ const arm=b.p.clone().addScaledVector(n,-R).sub(c.p)
+ const relative=c.v.clone().sub(b.v)
+ const surface=c.omega.clone().applyQuaternion(c.q).cross(arm).add(relative)
+ surface.addScaledVector(b.spin.clone().cross(n),R)
+ const closing=surface.dot(n)
+ if(closing<=0)return
+ const normalSpeed=closing*6/7
+ const tangential=surface.addScaledVector(n,-closing).multiplyScalar(1/(3.5+1/6)).clampLength(0,2*normalSpeed)
+ const transfer=n.clone().multiplyScalar(normalSpeed).add(tangential)
+ b.v.add(transfer);c.v.addScaledVector(transfer,-1/6)
+ b.spin.addScaledVector(n.clone().cross(tangential),-2.5/R)
+ const speed=Math.min(4600,relative.length()*32)
+ if(c.extra<=0&&relative.dot(n)>0&&closing>.02){
+  const dir=b.p.clone().sub(c.p),nose=forward(c)
+  dir.y*=.35
+  dir.addScaledVector(nose,-.35*dir.dot(nose)).normalize()
+  const scale=speed<500?.65:speed<2300?.65-(speed-500)/18000:.55-(speed-2300)/9200
+  b.v.addScaledVector(dir,scale*speed/32)
+  c.extra=2*dt
+ }
+ b.v.clampLength(0,187.5);b.spin.clampLength(0,6);c.v.clampLength(0,71.875)
+ const kick=transfer.length()
  if(c.hit<=0&&kick>1){
  if(save&&b.v.z*s<0){c.stats[2]++;c.stats[4]+=50}
  if(b.v.z*s<-6&&abs(b.p.x+b.v.x*(-L*s-b.p.z)/b.v.z)<G){c.stats[3]++;c.stats[4]+=10}
@@ -205,19 +328,20 @@ export class Match{
  this.pads.forEach(p=>p.t=Math.max(0,p.t-dt))
  for(let c of this.cars)this.drive(c,c.id?inputs[c.id-1]||{}:this.bot(c))
  for(let [i,c] of this.cars.entries())for(let a of this.cars.slice(i+1)){
- let n=a.p.clone().sub(c.p),d=n.length()
- if(d>=2.78)continue
- n.normalize();a.p.addScaledVector(n,(2.78-d)/2);c.p.addScaledVector(n,(d-2.78)/2)
+ const hit=overlap(c,a)
+ if(!hit)continue
+ const n=hit.normal
+ a.p.addScaledVector(n,hit.depth/2);c.p.addScaledVector(n,-hit.depth/2)
  let v=c.v.clone().sub(a.v).dot(n)
  if(v>0){a.v.addScaledVector(n,v*.88);c.v.addScaledVector(n,-v*.88);if(v>5)this.event('crash',c)}
  }
  const b=this.ball
  // Nearest point on an oriented chassis. At max relative speed a step is shorter than R.
- b.v.y-=GRAV*dt;b.v.multiplyScalar(1-.031*dt);b.p.addScaledVector(b.v,dt)
+ b.v.y-=GRAV*dt;b.v.multiplyScalar(.97**dt);b.p.addScaledVector(b.v,dt)
  for(let c of this.cars){
-  if(c.p.distanceToSquared(b.p)>36)continue
-  const local=b.p.clone().sub(c.p).applyQuaternion(c.q.clone().invert())
-  const nearest=new V(clamp(local.x,-1.36,1.36),clamp(local.y,-.62,.91),clamp(local.z,-2.18,2.18))
+  if(c.p.distanceToSquared(b.p)>42)continue
+  const local=b.p.clone().sub(center(c)).applyQuaternion(c.q.clone().invert())
+  const nearest=local.clone().clamp(HALF.clone().negate(),HALF)
   const normal=local.sub(nearest),distance=normal.length()
   if(distance>=R)continue
   if(distance<1e-6)normal.copy(Y)
@@ -231,12 +355,19 @@ export class Match{
  let vn=b.v.dot(n)
  if(vn<0){
  if(vn<-5)this.event('bounce',b,-vn)
- b.v.addScaledVector(n,-vn*(vn<-.8?1.6:1))
- b.spin.lerp(n.clone().cross(b.v).multiplyScalar(1/R),.18);b.v.multiplyScalar(.998)
+ // Contact-point slip gives backspin and topspin different rebounds.
+ const normalImpulse=-vn*(vn<-.8?1.6:1)
+ const slip=b.v.clone().addScaledVector(n,-vn).addScaledVector(b.spin.clone().cross(n),-R)
+ const drag=slip.multiplyScalar(-1/3.5).clampLength(0,.35*normalImpulse)
+ b.v.addScaledVector(n,normalImpulse).add(drag)
+ b.spin.addScaledVector(n.clone().cross(drag),-2.5/R)
  }
  }
- if(b.p.y<=R+.001&&abs(b.v.y)<.3)b.v.multiplyScalar(Math.max(0,1-.98*dt/(b.v.length()||1)))
- b.spin.multiplyScalar(.999);b.q.premultiply(new Q().setFromAxisAngle(b.spin.clone().normalize(),b.spin.length()*dt))
+ if(b.p.y<=R+.001&&abs(b.v.y)<.3){
+  let scale=Math.max(0,1-.98*dt/(b.v.length()||1))
+  b.v.multiplyScalar(scale);b.spin.multiplyScalar(scale)
+ }
+ b.v.clampLength(0,187.5);b.spin.clampLength(0,6);b.q.premultiply(new Q().setFromAxisAngle(b.spin.clone().normalize(),b.spin.length()*dt))
  if(abs(b.p.z)>L+R&&abs(b.p.x)<G&&b.p.y<BAR){
  let team=b.p.z<0?0:1,c=this.last
  this.score[team]++;this.scorer=c?.team===team?c.name:team?'CORAL':'AZURE'

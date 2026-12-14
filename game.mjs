@@ -1,11 +1,11 @@
 import {Match,dt} from './physics.mjs'
 import {build,draw,rotate,burst} from './view.mjs'
-import {read,keys,pads,names,defaults,tracking} from './input.mjs'
+import {jumpEdge,tickInputs,clearJumps,read,keys,pads,names,defaults,tracking} from './input.mjs'
 import {wake,audio,sound} from './sound.mjs'
 const $=s=>document.querySelector(s),main=$('main'),api=window.desktop,test=new URLSearchParams(location.search).get('test')==='1'
 const preset=k=>({shadows:k,textures:k,reflections:k,particles:k,aa:k,ao:k===2,bloom:k,detail:k,scale:[70,85,100][k],quality:k})
-const car=i=>({model:i?8:6,paint:i?'#ff5835':'#1486ff',trim:'#fff0ca',trail:'#ffb52d',finish:1,wheel:0,decal:1})
-let data={o:{...preset(1),grass:false,free:false,duo:false,mode:'duel',arena:0,minutes:3,limit:0,difficulty:1,split:0,unlimited:false,distance:8.5,height:3.35,angle:3,fov:65,stiffness:12,shake:40,invert:false,res:1920,display:0,fps:60,sync:true,motion:false,counter:false,master:65,engines:55,effects:78,crowd:48,ui:55,updates:true},players:structuredClone(defaults),looks:[car(0),car(1)],slots:[[],[]]}
+const car=i=>({model:i?6:8,paint:i?'#ff5835':'#1486ff',trim:'#fff0ca',trail:'#ffb52d',finish:1,wheel:0,decal:1})
+let data={o:{...preset(1),hitboxes:false,grass:false,free:false,duo:false,mode:'duel',arena:0,minutes:3,limit:0,difficulty:1,split:0,unlimited:false,distance:8.5,height:3.35,angle:3,fov:65,stiffness:12,shake:40,invert:false,res:1920,display:0,fps:60,sync:true,motion:false,counter:false,master:65,engines:55,effects:78,crowd:48,ui:55,updates:true},players:structuredClone(defaults),looks:[car(0),car(1)],slots:[[],[]]}
 try{Object.assign(data,JSON.parse(localStorage.crossbar1))}catch{}
 let {o,players,looks,slots}=data,screen='home',player=0,tab=0,game,preview,capture,update='',actions=[],history=[],acc=0,tick=0,paused=false,dirty=false
 let save=()=>{if(!test)localStorage.crossbar1=JSON.stringify(data)}
@@ -21,11 +21,11 @@ const bool=(t,k,obj=o)=>select(t,obj,k,[[true,'On'],[false,'Off']])
 function slider(t,obj,key,min,max,step=1){
  return '<label>'+t+'<span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+obj[key]+'" data-id="'+action(e=>{e.nextSibling.textContent=obj[key]=+e.value;save()})+'"><output>'+obj[key]+'</output></span></label>'
 }
-function show(s){screen=s;capture=null;keys.clear();render()}
+function show(s){clearJumps();screen=s;capture=null;keys.clear();render()}
 function display(){api.display(o.display,o.res,o.sync)}
 function demo(){
  preview=new Match({...o,free:true,duo:false})
- preview.cars[0].p.set(0,.62,6);preview.ball.p.set(-14,2.85,-18)
+ preview.cars[0].p.set(0,17.01/32,6);preview.ball.p.set(-14,2.85,-18)
  let j=screen==='garage'?player:0
  preview.cars[0].team=j;build(preview,o,[looks[j]])
 }
@@ -81,7 +81,7 @@ function controls(){
  slider('Steering %',p,'steering',30,180)+slider('Aerial %',p,'aerial',30,180)+slider('Deadzone %',p,'deadzone',0,45)+bool('Hold ball camera','hold',p)+btn('Reset both players',()=>{data.players=players=structuredClone(defaults);save();render(true)})
 }
 function graphics(){
- let s=select('Preset',o,'quality',['Low','Medium','High'],()=>Object.assign(o,preset(o.quality)))+select('Display',o,'display',['Fullscreen','Borderless','Windowed'],display)+select('Resolution',o,'res',[960,1280,1600,1920,2560,3840].map(n=>[n,n+' × '+n*9/16]),display)+slider('Render scale %',o,'scale',50,120,5)+select('FPS cap',o,'fps',[30,60,90,120,144,165,240,0].map(n=>[n,n||'Unlimited']))+select('VSync • restart',o,'sync',[[true,'On'],[false,'Off']],display)+bool('FPS counter','counter')+bool('Realistic grass','grass')+bool('Motion blur','motion')+bool('Ambient occlusion','ao')
+ let s=select('Preset',o,'quality',['Low','Medium','High'],()=>Object.assign(o,preset(o.quality)))+select('Display',o,'display',['Fullscreen','Borderless','Windowed'],display)+select('Resolution',o,'res',[960,1280,1600,1920,2560,3840].map(n=>[n,n+' × '+n*9/16]),display)+slider('Render scale %',o,'scale',50,120,5)+select('FPS cap',o,'fps',[30,60,90,120,144,165,240,0].map(n=>[n,n||'Unlimited']))+select('VSync • restart',o,'sync',[[true,'On'],[false,'Off']],display)+bool('FPS counter','counter')+bool('Show hitboxes','hitboxes')+bool('Realistic grass','grass')+bool('Motion blur','motion')+bool('Ambient occlusion','ao')
  for(let [k,t] of Object.entries({shadows:'Shadows',textures:'Pitch texture',reflections:'Reflections',particles:'Particles',aa:'Anti-aliasing',bloom:'Bloom',detail:'Stadium detail'}))s+=select(t,o,k,k==='aa'?['Off','FXAA','FXAA High']:['textures','particles','detail'].includes(k)?['Low','Medium','High']:['Off','Medium','High'])
  return s
 }
@@ -99,7 +99,7 @@ function render(keep=false){
  actions=[];main.className=['settings','pause','end'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s='<small>/// &nbsp; CROSSBAR &nbsp; / &nbsp; LOCAL</small>'
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage')})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>V 0.3.0 &nbsp; / &nbsp; '+arenas[o.arena]+'<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage')})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>V 0.4.0 &nbsp; / &nbsp; '+arenas[o.arena]+'<br>'+updates()+'</footer>'
  else if(screen==='end'){
  s+='<h2>'+(game.score[0]>game.score[1]?'Azure':'Coral')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ff8463':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)
@@ -130,11 +130,15 @@ window.onkeydown=e=>{
  if(e.repeat)return
  if(capture){if(e.code==='Escape'&&capture.j!==11){capture=null;render(true)}else bind('keys',e.code);return}
  if(screen==='live'){
+ if(game.phase==='live')jumpEdge(players,e.code,true)
  if(players.some(p=>p.keys[11]===e.code))back()
  else if(game.phase==='goal'&&(e.code==='Space'||players.some(p=>p.keys[4]===e.code)))game.wait=0
  }else if(e.code!=='Tab')nav(e.code)
 }
-window.onkeyup=e=>keys.delete(e.code)
+window.onkeyup=e=>{
+ if(screen==='live'&&game.phase==='live'&&keys.has(e.code))jumpEdge(players,e.code,false)
+ keys.delete(e.code)
+}
 window.onblur=()=>{keys.clear();if(!test&&screen==='live')back()}
 window.ongamepadconnected=()=>toast('Controller connected')
 window.ongamepaddisconnected=()=>{if(screen==='live')back();toast('Controller disconnected')}
@@ -158,21 +162,22 @@ function poll(){
 let last=0,nextFrame=0,frames=0,lastFps=0
 function loop(now){
  requestAnimationFrame(loop)
- if(now+.35<nextFrame)return
- nextFrame=o.fps?Math.max(now-1,nextFrame||now)+1000/o.fps:0
- let delta=Math.min(.125,(now-last)/1000);last=now;frames++
+ const renderFrame=now+.35>=nextFrame
+ if(renderFrame)nextFrame=o.fps?Math.max(now-1,nextFrame||now)+1000/o.fps:0
+ let delta=Math.min(.125,(now-last)/1000);last=now;if(renderFrame)frames++
  if(now-lastFps>=1000){$('#fps').textContent=o.counter?Math.round(frames*1000/(now-lastFps))+' FPS':'';frames=0;lastFps=now}
  poll();let live=screen==='live',inputs=live?read(players,game):[]
  if(live){
  acc+=delta
  while(acc>=dt){
  let was=game.phase
- game.step(inputs);acc-=dt
+ game.step(tickInputs(inputs));acc-=dt
  if(game.phase==='live'&&tick++%4===0){history.push([...game.cars,game.ball].map(c=>({...c,p:c.p.clone(),q:c.q.clone()})));if(history.length>90)history.shift()}
  if(was==='goal'&&game.phase!=='goal')history=[]
  if(game.phase==='end'){show('end');break}
  }
  }
+ if(!renderFrame)return
  audio(o,live?game.cars[0]:null)
  let replay=game?.phase==='goal'&&game.wait<2.9?history[Math.floor(history.length*(1-game.wait/2.9))]:null
  draw(game&&!live?0:delta,!game,inputs,replay)

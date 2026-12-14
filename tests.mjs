@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {Match,up,R,dt} from './physics.mjs'
-import {read,keys,defaults} from './input.mjs'
+import {Match,up,R,dt,HALF,center,overlap,curvature,forward,V,floorHeight} from './physics.mjs'
+import {jumpEdge,tickInputs,clearJumps,read,keys,defaults} from './input.mjs'
 import {car,football,stadium} from './models.mjs'
 import {Scene} from './three.module.js'
 const run=(m,n,input=[])=>{for(let i=0;i<n;i++)m.step(input)}
@@ -18,18 +18,19 @@ test('shared keyboard with independent steering and boost',()=>{
  for(let i=0;i<63;i++)m.step(read(defaults,m))
  let [a,b]=m.cars;assert(a.p.z<108&&b.p.z>-111&&Math.abs(b.p.x)>.1);assert(a.fuel<b.fuel);keys.clear()
 })
-test('double jump, recovery, sustained wall and ceiling ride',()=>{
+test('double jump, recovery, wall ascent and ceiling release',()=>{
  let m=new Match({free:true}),c=m.cars[0]
  m.step([{jump:true}]);run(m,10);let v=c.v.y;m.step([{jump:true}]);assert(c.v.y>v)
  run(m,300);assert(c.ground)
- m.reset();c.q.setFromAxisAngle(up(c),-Math.PI/2);run(m,450,[{gas:1,boost:true}])
- assert(c.p.y>63&&up(c).y<-.9);assert.equal(c.fuel,100)
+ m.reset();c.q.setFromAxisAngle(up(c),-Math.PI/2);run(m,450,[{gas:1,nose:0,boost:true}])
+ assert(c.p.y>58&&!c.ground&&up(c).y<-.9&&c.jumps===0);assert.equal(c.fuel,100)
+ m.step([{jump:true,gas:1}]);assert(c.flip>0)
 })
 test('boost pads restore correct amounts and respawn',()=>{
  for(let big of [false,true]){
  let m=new Match({duo:true,mode:'duel'}),p=m.pads.find(p=>p.big===big),c=m.cars[0]
  m.phase='live';c.p.copy(p.p);c.p.y=.62;m.step()
- assert.equal(c.fuel,big?100:57);assert.equal(p.t,big?10:4)
+ assert.equal(c.fuel,big?100:100/3+12);assert.equal(p.t,big?10:4)
  c.p.set(0,.62,24);run(m,(big?10:4)*120+1);assert.equal(p.t,0)
  }
 })
@@ -79,7 +80,7 @@ test('holding jump extends lift, directional dodge consumes the second jump',()=
 })
 test('inverted landing recovers progressively',()=>{
  let m=new Match({free:true}),c=m.cars[0]
- c.ground=false;c.q.setFromAxisAngle(c.p.clone().set(0,0,1),Math.PI)
+ c.ground=false;c.p.y=17.01/32;c.q.setFromAxisAngle(c.p.clone().set(0,0,1),Math.PI)
  m.step();assert(up(c).y<-.99);run(m,22);assert(Math.abs(up(c).y)<.12);run(m,25);assert(up(c).y>.99)
 })
 test('glancing contact has no bonus kick and a light tap rolls to a stop',()=>{
@@ -115,5 +116,98 @@ test('the grass setting controls blades and sideline boards stay separated',()=>
    assert.equal(boards.length,10)
    for(let i=1;i<boards.length;i++)assert(boards[i].position.z-boards[i-1].position.z>boards[i].geometry.parameters.width)
   }
+ }
+})
+function close(value,expected,tolerance=.01){
+ assert(Math.abs(value-expected)<tolerance, value+' vs '+expected)
+}
+function runway(){
+ const m=new Match({free:true}),c=m.cars[0]
+ c.p.set(23,floorHeight,90)
+ return [m,c]
+}
+test('throttle, reverse, boost and braking use measured speed curves',()=>{
+ for(let gas of [-1,1]){
+  const [m,c]=runway()
+  if(gas<0)c.p.z=-90
+  run(m,120,[{gas}]);close(-gas*c.v.z*32,1002,3)
+  run(m,300,[{gas}]);close(-gas*c.v.z*32,1410,1)
+ }
+ const [m,c]=runway()
+ run(m,120,[{boost:true}]);close(-c.v.z*32,1614,4)
+ run(m,120,[{boost:true}]);close(-c.v.z*32,2300)
+ run(m,24);close(-c.v.z*32,2195)
+ run(m,24,[{gas:-1}]);close(-c.v.z*32,1495)
+})
+test('full lock follows speed-dependent turn radii and never spins at rest',()=>{
+ for(let v of [0,500,1000,1500,2000,2300]){
+  const [m,c]=runway();c.v.z=-v/32
+  m.step([{steer:1}])
+  close(Math.asin(forward(c).x),v*curvature(v)*dt,.000001)
+ }
+})
+test('tap, held jump and double-jump apex in reference units',()=>{
+ for(const [hold,second,target] of [[1,-1,94],[24,-1,241],[24,26,500]]){
+  const [m,c]=runway();let peak=0
+  for(let i=0;i<210;i++){m.step([{jump:i<hold||i===second}]);peak=Math.max(peak,c.p.y*32)}
+  close(peak,target,3)
+ }
+})
+test('aerial rotation ramps up, caps and damps after release',()=>{
+ const [m,c]=runway();c.p.y=50;c.ground=false
+ m.step([{nose:1}]);close(c.omega.x,-12.146/120)
+ run(m,65,[{nose:1}]);close(c.omega.length(),5.5)
+ run(m,38);assert(c.omega.length()<2.5)
+})
+test('controller trigger does not pitch or dodge without stick input',()=>{
+ const [m,c]=runway();c.ground=false
+ const before=navigator.getGamepads
+ try{
+  navigator.getGamepads=()=>[{axes:[0,0],buttons:Array.from({length:16},(_,i)=>({value:+(i===7||i===0)}))}]
+  let input=read(defaults,m)
+  assert.equal(input[0].gas,1);assert.equal(input[0].nose,0)
+  m.step(input);assert.equal(c.flip,0);assert(c.v.y>8)
+ }finally{navigator.getGamepads=before}
+})
+test('offset hitboxes rotate with the chassis and detect nose and side contacts',()=>{
+ const m=new Match({free:true,duo:true}),[c,d]=m.cars
+ c.q.identity();d.q.identity();c.p.set(0,floorHeight,0)
+ close(center(c).z*32,-13.87566);close(center(c).y*32,37.765)
+ close(2*HALF.z*32,120.507);close(2*HALF.x*32,86.699);close(2*HALF.y*32,38.659)
+ d.p.set(0,floorHeight,-3.7);assert(overlap(c,d))
+ d.p.set(2.75,floorHeight,0);assert(!overlap(c,d))
+ c.q.setFromAxisAngle(new V(0,1,0),-Math.PI/2)
+ close(center(c).x*32,13.87566);assert(overlap(c,d))
+})
+test('faster front impacts launch faster shots without exceeding spin cap',()=>{
+ let last=0
+ for(const speed of [500,1000,1410,2300]){
+  const [m,c]=runway();c.p.set(0,floorHeight,4.75);c.v.z=-speed/32
+  m.step([{gas:1}])
+  assert(-m.ball.v.z>last&&m.ball.v.y>0);assert(m.ball.spin.length()<=6.00001)
+  last=-m.ball.v.z
+ }
+})
+test('floor impact converts slip to spin and retains 60 percent normal velocity',()=>{
+ const [m]=runway();m.ball.p.y=R+.01;m.ball.v.set(10,-25,0)
+ m.step();close(m.ball.v.y,15.1,.08)
+ assert(m.ball.spin.z<0&&m.ball.v.x<10)
+})
+test('two keyboard taps inside a 30 FPS frame survive as separate jumps',()=>{
+ const [m,c]=runway();clearJumps()
+ for(let down of [true,false,true,false])jumpEdge(defaults,'Space',down)
+ for(let n=0;n<4;n++)m.step(tickInputs([{jump:false}]))
+ assert.equal(c.jumps,2);assert(c.v.y>16);assert.equal(c.prev,false)
+})
+test('a boost tap lasts twelve ticks and a new kickoff starts at one third',()=>{
+ const m=new Match({duo:true}),c=m.cars[0];m.phase='live'
+ close(c.fuel,100/3);m.step([{boost:true}]);run(m,11);close(c.fuel,30)
+ m.step();assert(!c.boost)
+})
+test('aerial dodge expires after a jump but is retained after a free fall',()=>{
+ for(const jumped of [true,false]){
+  const [m,c]=runway()
+  c.p.y=42;c.ground=false;c.jumps=jumped?1:0;c.air=1.51
+  m.step([{jump:true,nose:1}]);assert.equal(c.flip>0,!jumped)
  }
 })

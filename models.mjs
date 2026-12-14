@@ -317,10 +317,11 @@ function racer(o,team){
  const paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.76,.21,.32][o.finish],metalness:[.04,.25,.55][o.finish]})
  const glass=new T.MeshStandardMaterial({color:0x122339,roughness:.1,metalness:.42})
  const alloy=mat(silver),accent=mat(o.trim),led=lit(0xeaffff),red=lit(0xff3020),flame=lit(o.trail)
+ if(hatch)root.scale.set(1.145,1.12,.99)
  const l=buggy?1.77:hatch?1.84:2.1
- const deck=buggy?.33:hatch?.49:.25,roof=buggy?1.03:hatch?1.08:.72
+ const deck=buggy?.33:hatch?.49:.25,roof=buggy?1.03:hatch?.93:.72
  const nose=buggy?.46:hatch?.94:.97,waist=buggy?.76:1.06
- const front=buggy?-.31:hatch?-.44:-.14,rear=buggy?.51:hatch?1.31:.66
+ const front=buggy?-.31:hatch?-.32:-.14,rear=buggy?.51:hatch?1.24:.66
  const width=buggy?.56:hatch?.86:.74
  hull(body,paint,[[-l,nose,-.24,deck-.19],[-l+.27,nose+.09,-.28,deck-.11],[-.85,waist,-.32,deck],[.48,waist,-.32,deck+.025],[l-.35,buggy?.67:1.095,-.31,deck+.07],[l,buggy?.61:1,-.24,deck]])
  hull(body,glass,[[-.97,width+.04,deck-.04,deck+.04],[front,width-.06,deck-.02,roof-.04],[rear,width-.06,deck,roof-.04],[l-.14,width+.04,deck,deck+.11]])
@@ -391,6 +392,13 @@ function racer(o,team){
   box(body,accent,0,1.145,1.91,2.09,.075,.062)
   for(let j=0;j<5;j++)box(body,black,0,.87-.102*j,.84+.14*j,.97,.052,.145)
  }else if(hatch){
+  for(const s of [-1,1]){
+   for(let j=0;j<3;j++)box(body,black,s*1.069,.21,.19+j*.14,.055,.37,.075).rotation.x=.31
+   box(body,black,s*.68,.23,l+.027,.61,.225,.072)
+   box(body,red,s*.68,.27,l+.074,.535,.06,.024)
+   box(body,paint,s*.87,.64,1.49,.1,.51,.22).rotation.x=-.58
+   box(body,black,s*.73,.412,-1.28,.19,.025,.4).rotation.x=-.1
+  }
   box(body,paint,0,roof+.065,1.47,1.86,.095,.42)
   for(let i=-2;i<=2;i++)box(body,black,i*.142,deck-.25,-l-.077,.058,.18,.027)
  }else{

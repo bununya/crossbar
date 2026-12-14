@@ -12,6 +12,19 @@ export function read(players,m){
  if(p.hold)tracking[i]=!!val(7)
  else if(val(7)&&!held[i])tracking[i]=!tracking[i]
  held[i]=!!val(7)
- return {gas:clamp((val(0)-val(1)-(air?axis(1):0))*(air?sens:1),-1,1),steer:clamp((val(3)-val(2)+axis(0))*sens,-1,1),jump:!!val(4),boost:!!val(5),slide:!!val(6),ball:tracking[i],roll:(val(9)-val(8))*sens,rear:!!val(10),pause:!!val(11),look:axis(2),pitch:axis(3)}
+ return {gas:val(0)-val(1),nose:clamp((Number(keys.has(p.keys[0]))-Number(keys.has(p.keys[1]))-axis(1))*p.aerial/100,-1,1),steer:clamp((val(3)-val(2)+axis(0))*sens,-1,1),jump:!!val(4),boost:!!val(5),slide:!!val(6),ball:tracking[i],roll:(val(9)-val(8))*sens,rear:!!val(10),pause:!!val(11),look:axis(2),pitch:axis(3)}
  })
 }
+
+// Preserve taps shorter than a rendered frame. Consume one edge per physics tick.
+const jumps=[[],[]]
+export function jumpEdge(players,key,down){
+ players.forEach((p,i)=>{
+  if(p.keys[4]===key&&jumps[i].length<8)jumps[i].push(down)
+ })
+}
+export function tickInputs(inputs){
+ if(!jumps[0].length&&!jumps[1].length)return inputs
+ return inputs.map((input,i)=>jumps[i].length?{...input,jump:jumps[i].shift()}:input)
+}
+export function clearJumps(){for(const edges of jumps)edges.length=0}
