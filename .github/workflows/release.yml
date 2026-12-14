@@ -35,7 +35,9 @@ jobs:
           Copy-Item *.js,*.cjs,*.mjs,*.css,index.html,package.json,README.md,THREE-LICENSE Crossbar/resources/app
           $env:TEMP = $env:RUNNER_TEMP
           $env:TMP = $env:RUNNER_TEMP
-          $process = Start-Process ./Crossbar/Crossbar.exe -ArgumentList '--smoke','--use-angle=swiftshader' -PassThru -Wait
+          $process = Start-Process ./Crossbar/Crossbar.exe -ArgumentList '--smoke','--use-angle=swiftshader' -PassThru -Wait -RedirectStandardOutput game.log -RedirectStandardError errors.log
+          Get-Content game.log,errors.log
+          Get-ChildItem "$env:TEMP/crossbar-*.png"
           if ($process.ExitCode -ne 0 -or !(Test-Path "$env:TEMP/crossbar-end.png")) { throw "Desktop smoke test failed" }
           7z a Crossbar-Windows-x64.zip Crossbar
           if ($LASTEXITCODE -ne 0) { throw "Archive failed" }
