@@ -12,6 +12,13 @@ app.whenReady().then(()=>{
  win.removeMenu()
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
  win.webContents.on('will-navigate',e=>e.preventDefault())
+ const replays=require('./replay-store.cjs')(path.join(app.getPath('userData'),'Replays'))
+ for(const op of ['save','list','load','remove','rename']){
+  ipcMain.handle('replay-'+op,({sender},...args)=>{
+   if(sender!==win.webContents)throw Error('Unknown window')
+   return replays[op](...args)
+  })
+ }
  ipcMain.on('quit',()=>app.quit())
  ipcMain.on('display',(_,mode,w,vsync)=>{
  if(smoke)return

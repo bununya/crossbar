@@ -1,12 +1,21 @@
+import {Recording,rate,stamp,goalClip} from './replays.mjs'
+import {viewer} from './viewer.mjs'
 import {Match,dt} from './physics.mjs'
 import {catalogue,updatePreview,build,draw,rotate,burst} from './view.mjs'
-import {jumpEdge,tickInputs,clearJumps,read,keys,pads,names,defaults,tracking} from './input.mjs'
+import {controlPresets,applyLayout,assignPad,setBinding,jumpEdge,tickInputs,clearJumps,read,keys,pads,names,defaults,tracking} from './input.mjs'
 import {wake,audio,sound} from './sound.mjs'
 const $=s=>document.querySelector(s),main=$('main'),api=window.desktop,test=new URLSearchParams(location.search).get('test')==='1'
 const preset=k=>({shadows:k,textures:k,reflections:k,particles:k,aa:k,ao:k===2,bloom:k,detail:k,scale:[70,85,100][k],quality:k})
 const car=i=>({model:i?6:8,paint:i?'#ff851b':'#1486ff',trim:'#fff0ca',trail:'#ffb52d',finish:1,wheel:0,decal:1})
-let data={o:{...preset(1),hitboxes:false,grass:false,free:false,duo:false,mode:'duel',arena:0,minutes:3,limit:0,difficulty:1,split:0,unlimited:false,distance:8.5,height:3.35,angle:3,fov:65,stiffness:12,shake:40,invert:false,res:1920,display:0,fps:60,sync:true,motion:false,counter:false,master:65,engines:55,effects:78,crowd:48,ui:55,updates:true},players:structuredClone(defaults),looks:[car(0),car(1)],slots:[[],[]]}
+let data={o:{...preset(1),record:true,hitboxes:false,grass:false,free:false,duo:false,mode:'duel',arena:0,minutes:3,limit:0,difficulty:1,split:0,unlimited:false,distance:8.5,height:3.35,angle:3,fov:65,stiffness:12,shake:40,invert:false,res:1920,display:0,fps:60,sync:true,motion:false,counter:false,master:65,engines:55,effects:78,crowd:48,ui:55,updates:true},players:structuredClone(defaults),looks:[car(0),car(1)],slots:[[],[]]}
 try{Object.assign(data,JSON.parse(localStorage.crossbar1))}catch{}
+if(!data.controls){
+ data.controls=controlPresets()
+ data.players.forEach((layout,i)=>{
+  if(JSON.stringify(layout)!==JSON.stringify(defaults[i]))data.controls.push({name:'Player '+(i+1)+' original',layout:structuredClone(layout)})
+ })
+}
+data.o.record??=true
 let {o,players,looks,slots}=data,screen='home',player=0,tab=0,game,preview,capture,update='',actions=[],history=[],acc=0,tick=0,paused=false,dirty=false
 let save=()=>{if(!test)localStorage.crossbar1=JSON.stringify(data)}
 const arenas=['Summit Stadium','Metro Dome','Coastal Park'],tabs=['Gameplay','Controls','Camera','Graphics','Audio']
@@ -29,10 +38,63 @@ function demo(){
  let j=screen==='garage'?player:0
  preview.cars[0].team=j;build(preview,o,[looks[j]])
 }
-function home(){game=null;paused=false;show('home');demo()}
+let tape,watch,entries=[],confirmDelete=null,pending=Promise.resolve(),lastMatch,clipTab='match'
+function writeReplay(record){
+ pending=pending.then(()=>api.saveReplay(record.meta,record.frames)).catch(()=>toast('Could not save replay. Check disk space.'))
+}
+function saveGoal(){
+ if(!tape||!tape.meta.goals.length||tape.saved===tape.meta.goals.length)return
+ tape.saved=tape.meta.goals.length
+ writeReplay(goalClip(tape,tape.saved-1))
+}
+function archive(partial){
+ if(!tape)return
+ saveGoal()
+ if(!partial){lastMatch=tape.finish();writeReplay(lastMatch)}
+ tape=null
+}
+async function library(){
+ watch=null;game=null;lastMatch=null;paused=false;confirmDelete=null
+ entries=null;show('replays');demo()
+ await pending
+ try{entries=await api.listReplays()}catch{entries=[];toast('Could not read replays')}
+ if(screen==='replays')render()
+}
+async function watchMatch(record){
+ try{
+  const source=typeof record==='string'?await api.loadReplay(record):record
+  if(!['replays','end'].includes(screen))return
+  const pb=viewer(source,main,library,toast)
+  build(pb.match,{...o,arena:pb.meta.options.arena},pb.meta.looks)
+  keys.clear();clearJumps();game=null;lastMatch=null;screen='viewer';watch=pb
+ }catch{toast('Could not open this replay');library()}
+}
+function replayList(){
+ const tabs='<nav>'+['match','goal'].map(kind=>btn(kind==='match'?'Match clips':'Goal clips',()=>{
+  clipTab=kind;confirmDelete=null;render()
+ },clipTab===kind?'on':'')).join('')+'</nav>'
+ if(!entries)return tabs+'<p>Loading…</p>'
+ const rows=entries.filter(r=>r.kind===clipTab)
+ if(!rows.length)return tabs+'<p>'+(clipTab==='goal'?'Score a goal to save a highlight.':'Finish a match to watch it here.')+'</p>'
+ return tabs+'<div class="matches">'+rows.map(r=>{
+  const when=new Date(r.date).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+  const date=when+' · '+stamp((r.frames-1)/rate)+(r.partial?' · Partial':'')
+  const type=r.kind==='goal'?'Goal '+r.number+' · '+r.scorer:r.mode==='duel'?'1v1':'2v2'
+  const title=r.name||type+' · '+(arenas[r.arena]||'Arena')
+  const rename=()=>askName('Rename clip',title,async name=>{
+   try{await api.renameReplay(r.id,name);r.name=name;if(screen==='replays')render(true)}
+   catch{toast('Could not rename clip')}
+  })
+  return '<div class="match">'+btn('<span>'+escapeText(title)+'<time>'+date+'</time></span><strong><span>'+r.score[0]+'</span> – <em>'+r.score[1]+'</em></strong>',()=>watchMatch(r.id),'watch')+
+   (confirmDelete===r.id?btn('Delete?',async()=>{try{await api.removeReplay(r.id);entries=entries.filter(v=>v.id!==r.id);confirmDelete=null;if(screen==='replays')render(true)}catch{toast('Could not delete replay')}},'danger')+btn('Cancel',()=>{confirmDelete=null;render(true)}):btn('Rename',rename)+btn('Delete',()=>{confirmDelete=r.id;render(true)}))+'</div>'
+ }).join('')+'</div>'
+}
+function home(){archive(true);lastMatch=null;game=null;paused=false;show('home');demo()}
 function start(){
+ archive(true);lastMatch=null
  history=[];tick=acc=0;paused=false
  game=new Match({...o},(t,c,p)=>{sound(o,t,p);burst(t,c)})
+ tape=!o.free&&o.record!==false?new Recording(game,looks):null
  tracking.fill(true);build(game,o,looks);show('live')
 }
 function back(){
@@ -57,7 +119,7 @@ function updateLabel(){
 function updates(){
  return '<button data-update class="'+(update==='ready'?'hot':'')+'" data-id="'+action(()=>update==='ready'?api.install():check())+'">'+updateLabel()+'</button>'
 }
-function switchPlayer(){return '<nav>'+[0,1].map(i=>btn('Player '+(i+1),()=>{player=i;render();if(screen==='garage')updatePreview(looks[player],player)},player===i?'on':'')).join('')+'</nav>'}
+function switchPlayer(){return '<nav>'+[0,1].map(i=>btn('Player '+(i+1)+(screen==='settings'&&o.duo?' · '+(o.split===0?['Left','Right']:['Top','Bottom'])[i]:''),()=>{capture=null;player=i;render();if(screen==='garage')updatePreview(looks[player],player)},player===i?'on':'')).join('')+'</nav>'}
 function setup(){
  let s=select('Local players',o,'duo',[[false,'Solo'],[true,'Split screen']],()=>{if(!o.duo&&o.mode==='coop')o.mode='duel'})
  if(!o.free)s+=select('Teams',o,'mode',[['duel',o.duo?'1v1 • Versus':'1v1 • Bot'],['teams',o.duo?'2v2 • Rivals':'2v2 • Bots'],...(o.duo?[['coop','2v2 • Co-op']]:[])])
@@ -83,17 +145,65 @@ function garage(){
  for(let i=0;i<2;i++)s+='<div class="row">'+btn('Save '+(i+1),()=>{slots[player][i]={...a};save();toast('Preset saved');render(true)})+btn(slots[player][i]?'Load '+(i+1):'Empty',()=>{if(slots[player][i]){looks[player]={...slots[player][i]};save();updatePreview(looks[player],player);render(true)}})+'</div>'
  return s
 }
+function escapeText(value){
+ const el=document.createElement('span');el.textContent=String(value);return el.innerHTML
+}
+function askName(title,value,accept){
+ capture=null
+ const dialog=document.createElement('dialog')
+ dialog.innerHTML='<form method="dialog"><h2>'+title+'</h2><input type="text" aria-label="Name" maxlength="48" required><div class="row"><button type="button">Cancel</button><button class="hot">Save</button></div></form>'
+ document.body.append(dialog)
+ const input=dialog.querySelector('input')
+ input.value=value
+ dialog.querySelector('button').onclick=()=>dialog.close()
+ dialog.querySelector('form').onsubmit=e=>{
+  e.preventDefault()
+  if(input.value.trim()){dialog.close();accept(input.value.trim())}
+ }
+ dialog.onclose=()=>dialog.remove()
+ keys.clear();dialog.showModal();input.select()
+}
 function bind(kind,v){
  if(!capture||kind!==capture.kind)return
- let p=players[player],j=capture.j
- if(players.some((pl,i)=>(i===player||kind==='keys'||p.pad===pl.pad)&&pl[kind].some((a,k)=>a===v&&!(i===player&&k===j)&&!(j===11&&k===11)))){toast('Already assigned');return}
- p[kind][j]=v;capture=null;save();render(true)
+ if(!setBinding(players,player,kind,capture.j,v)){toast('Key used by the other player');return}
+ capture=null;save();render(true)
 }
 function controls(){
- let p=players[player]
- return switchPlayer()+select('Controller',p,'pad',['Pad 1','Pad 2','Keyboard only'],()=>{if(p.pad<2&&players[1-player].pad===p.pad)players[1-player].pad=2})+
- '<p id="test"></p><table><tr><th>Action</th><th>Keyboard</th><th>Gamepad</th></tr>'+names.map((n,j)=>'<tr><td>'+n+'</td>'+['keys','buttons'].map(kind=>'<td>'+btn(capture?.j===j&&capture.kind===kind?'Press input…':kind==='keys'?p.keys[j].replace(/^Key/,''):'Button '+p.buttons[j],()=>{capture={kind,j};render(true)})+'</td>').join('')+'</tr>').join('')+'</table>'+
- slider('Steering %',p,'steering',30,180)+slider('Aerial %',p,'aerial',30,180)+slider('Deadzone %',p,'deadzone',0,45)+bool('Hold ball camera','hold',p)+btn('Reset both players',()=>{data.players=players=structuredClone(defaults);save();render(true)})
+ const p=players[player]
+ const saved=data.controls
+ function choose(layout){
+  capture=null;applyLayout(players,player,layout)
+  const connected=pads(),chosen=players[player].pad
+  if(chosen<2&&!connected[chosen]&&connected[1-chosen]&&players[1-player].pad===2)assignPad(players,player,1-chosen)
+  clearJumps();save();render(true)
+ }
+ function store(){
+  askName('Save preset','',name=>{
+   saved.push({name,layout:structuredClone(p)});save();render(true)
+  })
+ }
+ const pair=()=>{
+  const pad=players.find(p=>p.pad===0)||players[player]
+  const keyboard=players.find(p=>p.keys.slice(0,4).join()===defaults[0].keys.slice(0,4).join())||defaults[0]
+  players[player]={...structuredClone(pad),pad:0,keys:names.map(()=>null)}
+  players[1-player]={...structuredClone(keyboard),pad:2}
+  capture=null;clearJumps();save();render(true)
+ }
+ const quick=()=>{[players[0],players[1]]=[players[1],players[0]];capture=null;clearJumps();save();render(true)}
+ const active=layout=>JSON.stringify({...layout,pad:layout.pad===2?2:0})===JSON.stringify({...p,pad:p.pad===2?2:0})
+ let s=switchPlayer()+'<div class="row">'+btn('Swap player controls',quick)+btn('Pad 1 → P'+(player+1)+' · WASD → P'+(2-player),pair)+btn('Save as preset',store)+'</div><div class="layouts">'
+ s+=saved.map((slot,index)=>'<div>'+btn(escapeText(slot.name),()=>choose(slot.layout),active(slot.layout)?'on':'')+
+  btn('Rename',()=>askName('Rename preset',slot.name,name=>{slot.name=name;save();render(true)}),'rename')+
+  (index<3?'':btn('Update',()=>{slot.layout=structuredClone(p);save();toast('Preset updated');render(true)},'rename'))+'</div>').join('')+'</div>'
+ const choice={pad:p.pad}
+ s+=select('Controller',choice,'pad',['Pad 1','Pad 2','Keyboard only'],()=>{capture=null;assignPad(players,player,choice.pad)})
+ s+='<p id="test"></p><p>Click a binding, then press Shift + Esc to clear it.</p><table><tr><th>Action</th><th>Keyboard</th><th>Gamepad</th></tr>'
+ s+=names.map((n,j)=>'<tr><td>'+n+'</td>'+['keys','buttons'].map(kind=>{
+  const value=p[kind][j]
+  const text=value==null?'Unbound':kind==='keys'?value.replace(/^Key/,''):'Button '+value
+  return '<td>'+btn(capture?.j===j&&capture.kind===kind?'Press input…':escapeText(text),()=>{capture={kind,j};render(true)})+'</td>'
+ }).join('')+'</tr>').join('')+'</table>'
+ return s+slider('Steering %',p,'steering',30,180)+slider('Aerial %',p,'aerial',30,180)+slider('Deadzone %',p,'deadzone',0,45)+bool('Hold ball camera','hold',p)+btn('Reset both players',()=>{capture=null;data.players=players=structuredClone(defaults);save();render(true)})
 }
 function graphics(){
  let s=select('Preset',o,'quality',['Low','Medium','High'],()=>Object.assign(o,preset(o.quality)))+select('Display',o,'display',['Fullscreen','Borderless','Windowed'],display)+select('Resolution',o,'res',[960,1280,1600,1920,2560,3840].map(n=>[n,n+' × '+n*9/16]),display)+slider('Render scale %',o,'scale',50,120,5)+select('FPS cap',o,'fps',[30,60,90,120,144,165,240,0].map(n=>[n,n||'Unlimited']))+select('VSync • restart',o,'sync',[[true,'On'],[false,'Off']],display)+bool('FPS counter','counter')+bool('Show hitboxes','hitboxes')+bool('Realistic grass','grass')+bool('Motion blur','motion')+bool('Ambient occlusion','ao')
@@ -102,7 +212,7 @@ function graphics(){
 }
 function settings(){
  let s='<nav>'+tabs.map((t,i)=>btn(t,()=>{tab=i;capture=null;render()},tab===i?'on':'')).join('')+'</nav>'
- if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Automatic updates','updates')+updates()
+ if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Save match replays','record')+bool('Automatic updates','updates')+updates()
  if(tab===1)s+=controls()
  if(tab===2)s+=slider('Distance',o,'distance',4,13,.5)+slider('Height',o,'height',1,7,.25)+slider('Aim height',o,'angle',-8,18)+slider('Field of view',o,'fov',48,100)+slider('Stiffness',o,'stiffness',3,30)+slider('Shake %',o,'shake',0,100)+bool('Invert vertical look','invert')
  if(tab===3){s+=graphics();dirty=true}
@@ -111,19 +221,20 @@ function settings(){
 }
 function render(keep=false){
  let scroll=keep?$('section')?.scrollTop:0,idx=keep?document.activeElement?.dataset.id:null
- actions=[];main.className=['settings','pause','end'].includes(screen)?'wide':screen
+ actions=[];main.className=['settings','pause','end','replays'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s=''
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.6.3<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.1<br>'+updates()+'</footer>'
+ else if(screen==='replays')s='<h2>Replays</h2>'+replayList()+btn('Back',home)
  else if(screen==='end'){
- s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+btn('Main menu',home)
+ s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+(lastMatch?btn('Watch replay',()=>watchMatch(lastMatch)):'')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)
  else s+='<h2>'+(screen==='play'?(o.free?'Free play':'Match setup'):screen)+'</h2>'+({play:setup,garage,settings})[screen]()+btn('Back',back)
  main.innerHTML='<section>'+s+'</section>'
  if(idx!=null)$('[data-id="'+idx+'"]')?.focus({preventScroll:true})
  $('section').scrollTop=scroll||0
 }
-main.onclick=e=>{if(e.target.matches('button')){wake();sound(o,'ui');actions[e.target.dataset.id]()}}
+main.onclick=e=>{const b=e.target.closest('button[data-id]');if(b){wake();sound(o,'ui');actions[b.dataset.id]()}}
 function colorChange(el){
  const k=el.dataset.color
  looks[player][k]=el.value
@@ -134,7 +245,8 @@ main.onchange=e=>{
  if(e.target.dataset.color){colorChange(e.target);save()}
  else actions[e.target.dataset.id]?.(e.target)
 }
-window.onpointermove=e=>{if(screen==='garage'&&e.buttons&&e.target===main)rotate(e.movementX*.012)}
+main.ondblclick=()=>watch?.show()
+window.onpointermove=e=>{if(watch)return watch.drag(e);if(screen==='garage'&&e.buttons&&e.target===main)rotate(e.movementX*.012)}
 function nav(key){
  let a=[...main.querySelectorAll('button,select,input')],el=document.activeElement,j=a.indexOf(el)
  if(key==='Escape')back()
@@ -149,33 +261,41 @@ function nav(key){
  }
 }
 window.onkeydown=e=>{
+ if($('dialog[open]'))return
  if(screen==='live'&&game.phase==='goal'&&!e.repeat){e.preventDefault();game.wait=0;return}
  if(e.metaKey)return
  e.preventDefault();wake();keys.add(e.code)
  if(e.repeat)return
- if(capture){if(e.code==='Escape'&&capture.j!==11){capture=null;render(true)}else bind('keys',e.code);return}
+ if(watch)return watch.key(e.code)
+ if(capture){
+ if(e.code==='Escape'&&e.shiftKey){bind(capture.kind,null);return}
+ if(e.code==='ShiftLeft'||e.code==='ShiftRight'){capture.shift=e.code;return}
+ if(e.code==='Escape'&&(capture.kind==='buttons'||capture.j!==11)){capture=null;render(true)}else bind('keys',e.code);return}
  if(screen==='live'){
  if(game.phase==='live')jumpEdge(players,e.code,true)
- if(players.some(p=>p.keys[11]===e.code))back()
+ if(players.some(p=>p.keys[11]===e.code)||e.code==='Escape'&&!players.some(p=>p.keys.includes('Escape')))back()
 
  }else if(e.code!=='Tab')nav(e.code)
 }
 window.onkeyup=e=>{
+ if(capture&&capture.shift===e.code)bind('keys',e.code)
  if(screen==='live'&&game.phase==='live'&&keys.has(e.code))jumpEdge(players,e.code,false)
  keys.delete(e.code)
 }
-window.onblur=()=>{keys.clear();if(!test&&screen==='live')back()}
+window.onblur=()=>{keys.clear();if(watch)watch.playing=false;if(!test&&screen==='live')back()}
 window.ongamepadconnected=()=>toast('Controller connected')
-window.ongamepaddisconnected=()=>{if(screen==='live')back();toast('Controller disconnected')}
+window.ongamepaddisconnected=e=>{if(screen==='live'&&players.slice(0,game.o.duo?2:1).some(p=>p.pad<2&&p.pad===e.gamepad.index))back();toast('Controller disconnected')}
 let prevButtons=new Set()
 function poll(){
  let next=new Set()
- for(let [i,g] of pads().entries())g.buttons.forEach((b,j)=>{
+ const connected=pads()
+ for(let [i,g] of connected.entries())g?.buttons.forEach((b,j)=>{
  if(!b.pressed)return
  let id=i+'/'+j;next.add(id)
- if(prevButtons.has(id))return
+ if(i>=2||prevButtons.has(id)||$('dialog[open]'))return
  wake()
- if(capture)bind('buttons',j)
+ if(watch)watch.key(({0:'Space',1:'Escape',2:'KeyC',3:'KeyH',4:'BracketLeft',5:'BracketRight',12:'ArrowUp',13:'ArrowDown',14:'ArrowLeft',15:'ArrowRight'})[j])
+ else if(capture){if(players[player].pad===i)bind('buttons',j)}
  else if(screen==='live'){
  if(game.phase==='goal')game.wait=0
  else if(players.some(p=>p.pad===i&&p.buttons[11]===j))back()
@@ -183,7 +303,7 @@ function poll(){
  })
  prevButtons=next
  let el=$('#test')
- if(el)el.textContent=[...keys,...Array.from(next,id=>{
+ if(el)el.textContent=[...connected.map((g,i)=>g?'Pad '+(i+1)+' connected':'').filter(Boolean),...keys,...Array.from(next,id=>{
   const [pad,button]=id.split('/')
   return 'P'+(+pad+1)+' Button '+button
  })].join(' + ')||'Test input'
@@ -201,13 +321,34 @@ function loop(now){
  while(acc>=dt){
  let was=game.phase
  game.step(tickInputs(inputs));acc-=dt
+ if(was==='goal'&&(game.phase!=='goal'||game.wait<2.9))saveGoal()
+ if(tape&&game.phase!=='end')tape.capture(game)
  if(game.phase==='live'&&tick++%4===0){history.push([...game.cars,game.ball].map(c=>({...c,p:c.p.clone(),q:c.q.clone()})));if(history.length>90)history.shift()}
  if(was==='goal'&&game.phase!=='goal')history=[]
- if(game.phase==='end'){show('end');break}
+ if(game.phase==='end'){if(tape&&was==='live')tape.capture(game,true);archive(false);show('end');break}
  }
  }
  if(!renderFrame)return
  delta=Math.min(.125,(now-lastDraw)/1000);lastDraw=now
+ if(watch){
+  const before=watch.time
+  watch.cameraDelta=delta
+  const oldPhase=watch.match.phase
+  const oldHits=watch.match.cars.map(c=>[c.hit,c.demo])
+  watch.advance(delta)
+  if(watch.time>before&&!watch.cut){
+   if(oldPhase!=='goal'&&watch.match.phase==='goal')sound(o,'goal')
+   watch.match.cars.forEach((c,i)=>{
+    if(c.demo&&!oldHits[i][1]){sound(o,'demo');burst('demo',c)}
+    else if(c.hit>oldHits[i][0]+.01){sound(o,'hit');burst('hit',c)}
+   })
+  }
+  const elapsed=watch.time-before
+  audio(o,watch.playing?watch.match.cars[Number(watch.camera)||0]:null)
+  draw(elapsed,false,keys,null,false,watch)
+  watch.refresh()
+  return
+ }
  audio(o,live?game.cars[0]:null)
  let replay=game?.phase==='goal'&&game.wait<2.9?history[Math.floor(history.length*(1-game.wait/2.9))]:null
  draw(game&&!live?0:delta,!game,inputs,replay,screen==='garage')

@@ -114,7 +114,11 @@ function tires(c,speed,gas,steer,f,n){
  let accel=throttle(v)*a
  if(braking||coast){
   const stop=braking?3500:525
-  accel=-sign(v)*Math.min(stop*(1-hand),abs(v)/dt)
+  const decel=stop*(1-hand)
+  accel=-sign(v)*Math.min(decel,abs(v)/dt)
+  // Once braking reaches zero, use the remaining tick for drive torque.
+  // Otherwise a tiny downhill roll cancels throttle every frame on a ramp.
+  if(braking&&abs(v)<decel*dt)accel+=throttle(0)*a*(1-abs(v)/(decel*dt))
  }
  if(c.boost)accel+=2975/3
  const yaw=clamp(-steer*v*curvature(v)*(1+hand*.72),-3.65,3.65)*dt
@@ -317,7 +321,7 @@ function canDemo(c,other,normal,side){
 }
 function spawn(c,x,z,fuel){
  c.p.set(x,floorHeight,z);c.q.setFromAxisAngle(Y,c.team?Math.PI:0);c.v.setScalar(0)
- Object.assign(c,{fuel,demo:0,fastTime:0,supersonic:false,resetContact:false,jumpTarget:0,
+ Object.assign(c,{fuel,demo:0,fastTime:0,supersonic:false,resetContact:false,ceiling:0,jumpTarget:0,
   extra:0,omega:new V(),pitchLock:0,hand:0,boostTicks:0,recover:0,hold:0,held:false,
   ground:true,lock:0,flip:0,jumps:0,think:0,input:{},boost:false,slide:false,air:0,prev:false,travel:0,hit:0,steer:0})
 }
@@ -424,6 +428,7 @@ export class Match{
  }
  drive(c,i){
  let {gas=0,steer=0,roll=0}=i,f=forward(c),n=up(c),speed=f.dot(c.v),jump=i.jump&&!c.prev
+ c.ceiling=Math.max(0,c.ceiling-dt)
  c.prev=!!i.jump;c.steer+=clamp(steer-c.steer,-dt*(steer?9:13),dt*(steer?9:13));c.lock-=dt;c.hit-=dt;c.extra-=dt;c.slide=c.ground&&i.slide
  const pitch=clamp(i.nose??gas,-1,1)
  roll=clamp(roll,-1,1)
@@ -438,7 +443,8 @@ export class Match{
   c.recover=Math.max(0,c.recover-dt)
   let t=1-c.recover/.36
   c.q.slerpQuaternions(c.from,c.to,t*t*(3-2*t))
-  c.p.y=floorHeight+Math.sin(t*Math.PI)*.8
+  const [clear,face]=boundary(c.p,floorHeight)
+  c.p.addScaledVector(face,floorHeight+Math.sin(t*Math.PI)*.8-clear)
   c.ground=!c.recover;c.boost=false;return
  }
  if(c.ground){
@@ -450,7 +456,11 @@ export class Match{
  }else{
  c.air+=dt
  if(!i.jump)c.held=false
- if(jump&&(c.jumps===0||c.jumps===1&&c.air<=1.25+c.hold)){
+ if(jump&&c.ceiling>0&&c.jumps===0&&hypot(pitch,steer+roll)<=.5){
+  // A neutral takeoff on contact starts an ordinary two-jump sequence.
+  c.v.addScaledVector(n,impulse);c.ceiling=0;c.jumps=1;c.lock=.09
+  c.held=true;c.hold=0;c.air=0;this.event('jump',c)
+ }else if(jump&&(c.jumps===0||c.jumps===1&&c.air<=1.25+c.hold)){
   c.jumps=2
   const lateral=steer+roll
   if(hypot(pitch,lateral)>.5)dodge(c,pitch,lateral,speed)
@@ -469,27 +479,36 @@ export class Match{
  }
  c.v.y-=GRAV*dt;c.v.clampLength(0,71.875);c.p.addScaledVector(c.v,dt)
  let [d,normal]=boundary(c.p,floorHeight)
- if(c.ground&&normal.y<=-.95&&d<.82){
-  // Carry horizontal momentum off the upper ramp without spending a jump.
-  c.v.y=0;c.q.premultiply(new Q().setFromUnitVectors(up(c),new V(0,-1,0)))
-  c.ground=false;c.jumps=0;c.lock=.1
- }
- let stick=c.ground&&c.lock<=0&&d<.82&&(normal.y>.6||normal.y>-.95&&c.v.length()>7)
- if(d<floorHeight||stick){
- c.p.addScaledVector(normal,floorHeight-d)
- let vn=c.v.dot(normal)
- if(stick||vn<0)c.v.addScaledVector(normal,-vn)
- if(c.lock<=0&&(normal.y>.6||stick||n.dot(normal)>.25&&normal.y>-.95&&c.v.length()>7)){
- if(normal.y>.999&&n.y<.25&&!stick){
-  c.from=c.q.clone();c.to=c.q.clone()
-  const axis=flat(f).normalize()
-  if(axis.lengthSq()<.01)axis.copy(Z)
-  if(n.y<-.999)c.to.premultiply(new Q().setFromAxisAngle(axis,Math.PI))
-  else c.to.premultiply(new Q().setFromUnitVectors(n,Y))
-  c.recover=.36;c.ground=false;c.v.setScalar(0)
- }else{align(c,normal,n.dot(normal)>.992?1:.15);c.ground=true}
- c.air=0;c.jumps=0;c.flip=0;c.pitchLock=0;c.omega.setScalar(0)
- }else c.ground=false
+ const contact=n.dot(normal)
+ const wheelSide=contact>.65&&normal.y>-.95
+ // Maintain tire contact through the floor-to-wall transition even at walking
+ // speed. A short suspension reach avoids alternating between air and ground.
+ const stick=c.ground&&c.lock<=0&&d<.82&&(normal.y>.6||wheelSide)
+ const ceiling=normal.y<=-.95&&contact>.84&&c.lock<=0&&d<(c.ground?.82:floorHeight+.001)
+ if(ceiling){
+  c.p.addScaledVector(normal,floorHeight-d)
+  const vn=c.v.dot(normal)
+  if(vn<0||c.ground)c.v.addScaledVector(normal,-vn)
+  align(c,new V(0,-1,0))
+  c.ground=false;c.jumps=0;c.air=0;c.hold=0;c.held=false;c.flip=0;c.pitchLock=0
+  c.omega.setScalar(0);c.lock=.1;c.ceiling=.075
+  this.event('reset',c)
+ }else if(d<floorHeight||stick){
+  c.p.addScaledVector(normal,floorHeight-d)
+  const vn=c.v.dot(normal)
+  if(stick||vn<0)c.v.addScaledVector(normal,-vn)
+  const settled=c.v.length()<7&&normal.y>.08
+  if(c.lock<=0&&(normal.y>.6||stick||wheelSide||settled)){
+   if(contact<.25&&!stick&&(normal.y>.98||settled)){
+    c.from=c.q.clone();c.to=c.q.clone()
+    const axis=f.clone().addScaledVector(normal,-f.dot(normal)).normalize()
+    if(axis.lengthSq()<.01)axis.copy(Z)
+    if(contact<-.999)c.to.premultiply(new Q().setFromAxisAngle(axis,Math.PI))
+    else c.to.premultiply(new Q().setFromUnitVectors(n,normal))
+    c.recover=.36;c.ground=false;c.v.setScalar(0)
+   }else{align(c,normal,contact>.95?1:.2);c.ground=true}
+   c.air=0;c.jumps=0;c.flip=0;c.pitchLock=0;c.ceiling=0;c.omega.setScalar(0)
+  }else c.ground=false
  }else c.ground=false
  // Keep a sideways chassis out of boards and posts. Ground ride height
  // is set by suspension, while other contacts use projected box extents.

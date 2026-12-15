@@ -1,7 +1,7 @@
 {
   "name": "crossbar",
   "productName": "Crossbar",
-  "version": "0.6.3",
+  "version": "0.7.1",
   "main": "main.cjs",
   "type": "module",
   "scripts": {

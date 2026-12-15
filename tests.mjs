@@ -454,3 +454,159 @@ test('only a centered four-wheel aerial touch restores a spent dodge',()=>{
   }
  }
 })
+
+import {Recording,Playback,stamp,rate} from './replays.mjs'
+import storeReplays from './replay-store.cjs'
+import {mkdtemp,rm,writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+test('match replays round-trip through a fresh store for every player layout',async()=>{
+ const folder=await mkdtemp(join(tmpdir(),'cb-replay-'))
+ try{
+  for(const options of [{mode:'duel'},{mode:'teams'},{duo:true,mode:'duel'},{duo:true,mode:'teams'},{duo:true,mode:'coop'}]){
+   const m=new Match({...options,minutes:3,arena:1})
+   const looks=[{model:10},{model:9}],tape=new Recording(m,looks)
+   looks[0].model=5
+   for(let i=0;i<660;i++){m.step([{gas:1,boost:true,steer:.25}]);tape.capture(m)}
+   tape.capture(m,true)
+   const {meta,frames}=tape.finish()
+   const id=await storeReplays(folder).save(meta,frames)
+   const fresh=storeReplays(folder)
+   assert.ok((await fresh.list()).some(r=>r.id===id))
+   const pb=new Playback(await fresh.load(id))
+   assert.equal(pb.meta.looks[0].model,10)
+   assert.equal(pb.match.phase,'kick')
+   const restored=pb.seek(pb.duration)
+   assert.equal(restored.cars.length,m.cars.length)
+   for(const [j,c] of m.cars.entries()){
+    assert.ok(c.p.distanceTo(restored.cars[j].p)<.001)
+    assert.ok(c.q.angleTo(restored.cars[j].q)<.002)
+    close(c.fuel,restored.cars[j].fuel,.001)
+    assert.equal(c.team,restored.cars[j].team)
+   }
+   assert.ok(m.ball.p.distanceTo(restored.ball.p)<.001)
+   assert.deepEqual(m.score,restored.score)
+   await fresh.remove(id);assert.equal((await fresh.list()).length,0)
+  }
+  await writeFile(join(folder,'broken.cbr'),'bad')
+  assert.deepEqual(await storeReplays(folder).list(),[])
+  await assert.rejects(storeReplays(folder).load('../package.json'))
+ }finally{await rm(folder,{recursive:true,force:true})}
+})
+test('replay seeking respects goal cuts, overtime, demolitions and pause',()=>{
+ const m=new Match({duo:true,mode:'duel'})
+ m.phase='live'
+ const tape=new Recording(m,[])
+ m.cars[0].p.x=8;m.pads[0].t=2;tape.capture(m,true)
+ m.cars[0].p.x=70;m.cars[0].demo=3;tape.capture(m,true)
+ m.ball.p.set(0,5,-164);m.step();tape.capture(m)
+ for(let i=0;i<490;i++){m.step();tape.capture(m)}
+ m.phase='live';m.ot=true;m.clock=Infinity;m.ball.p.set(0,5,164);m.step();tape.capture(m)
+ const pb=new Playback(tape.finish())
+ close(pb.seek(.5/rate).cars[0].p.x,4)
+ close(pb.seek(1.5/rate).cars[0].p.x,8)
+ close(pb.match.pads[0].t,2)
+ assert.equal(pb.seek(2/rate).cars[0].demo,3)
+ assert.equal(pb.meta.goals.length,2);assert.ok(pb.duration<1.5)
+ assert.deepEqual(pb.seek(pb.meta.goals[0].frame/rate).score,[1,0])
+ assert.deepEqual(pb.seek(pb.duration).score,[1,1])
+ assert.equal(pb.match.ot,true);assert.equal(pb.match.clock,Infinity)
+ pb.seek(-4);pb.advance(1);assert.equal(pb.time,0)
+ pb.speed=.25;pb.playing=true;pb.advance(1);close(pb.time,.25)
+ pb.speed=4;pb.advance(1);assert.equal(pb.time,pb.duration);assert.equal(pb.playing,false)
+ assert.equal(stamp(61.8),'1:01')
+})
+test('five minutes of 2v2 stay below 5 MB and preserve every sample',()=>{
+ const m=new Match({mode:'teams'})
+ m.phase='live';const tape=new Recording(m,[])
+ for(let i=0;i<36000;i++){m.cars[0].travel=i;tape.capture(m)}
+ const record=tape.finish()
+ assert.equal(record.meta.frames,9001);assert.ok(record.frames.byteLength<5000000)
+ const pb=new Playback(record)
+ assert.equal(pb.duration,300);close(pb.seek(250).cars[0].travel,29999,.001)
+})
+
+import {applyLayout,controlPresets,assignPad,setBinding} from './input.mjs'
+import {goalClip} from './replays.mjs'
+
+test('controller on the left and WASD on the right stay independent through pad swaps',()=>{
+ const before=navigator.getGamepads,players=structuredClone(defaults)
+ const [pad,wasd]=controlPresets()
+ const gamepad=button=>({axes:[0,0,0,0],buttons:Array.from({length:16},(_,i)=>({value:+(i===button)}))})
+ try{
+  navigator.getGamepads=()=>[gamepad(0),gamepad(1)]
+  applyLayout(players,0,pad.layout);applyLayout(players,1,wasd.layout)
+  keys.add('KeyW');keys.add('ShiftLeft')
+  let [a,b]=read(players)
+  assert.ok(a.jump&&!a.gas&&!a.boost&&b.gas&&b.boost&&!b.jump)
+  keys.clear()
+  applyLayout(players,1,pad.layout)
+  assert.deepEqual(players.map(p=>p.pad),[0,1])
+  assignPad(players,0,1)
+  assert.deepEqual(players.map(p=>p.pad),[1,0])
+  assert.ok(read(players)[0].boost&&read(players)[1].jump)
+  setBinding(players,0,'buttons',4,1)
+  assert.equal(players[1].buttons[4],0)
+  assert.ok(read(players).every(p=>p.jump))
+  navigator.getGamepads=()=>[null,gamepad(1)]
+  assert.ok(read(players)[0].jump&&!read(players)[1].jump)
+  setBinding(players,0,'buttons',4,null);assert.ok(!read(players)[0].jump)
+  applyLayout(players,1,wasd.layout)
+  setBinding(players,1,'keys',0,null);keys.add('KeyW')
+  assert.equal(read(players)[1].gas,0)
+  assert.equal(wasd.layout.keys[0],'KeyW')
+ }finally{navigator.getGamepads=before;keys.clear()}
+})
+test('slow cars can accelerate out of the curved wall transition on both sides',()=>{
+ for(const side of [1,-1])for(const angle of [.25,.75,1.12,1.46]){
+  const m=new Match({free:true}),c=m.cars[0]
+  const n=new V(-side*Math.sin(angle),Math.cos(angle),0)
+  c.p.set(120*side,8,0).addScaledVector(n,-(8-floorHeight))
+  c.q.setFromAxisAngle(new V(0,1,0),-side*Math.PI/2)
+  c.q.premultiply(c.q.clone().setFromUnitVectors(new V(0,1,0),n))
+  c.ground=false
+  run(m,12);assert.ok(c.ground)
+  const start=c.p.clone()
+  run(m,100,[{gas:1,nose:0}])
+  assert.ok(c.p.distanceTo(start)>5&&c.v.length()>7)
+  assert.ok(boundary(c.p,floorHeight)[0]>=floorHeight-.002)
+ }
+})
+test('wheel-first ceiling contact restores a delayed flip or a jump then dodge',()=>{
+ for(const mode of ['late','jump','roof']){
+  const m=new Match({free:true}),c=m.cars[0]
+  c.p.set(0,63.4,0);c.v.y=16;c.ground=false;c.jumps=2
+  if(mode!=='roof')c.q.setFromAxisAngle(new V(0,0,1),Math.PI)
+  m.step()
+  if(mode==='roof'){assert.equal(c.jumps,2);continue}
+  assert.equal(c.jumps,0)
+  if(mode==='late')run(m,188)
+  else{m.step([{jump:true}]);assert.equal(c.jumps,1);assert.ok(c.v.y<0);run(m,10)}
+  m.step([{jump:true,nose:1}]);assert.ok(c.flip>0)
+ }
+})
+test('goal and match clips can be renamed, reopened and deleted separately',async()=>{
+ const folder=await mkdtemp(join(tmpdir(),'cb-library-'))
+ try{
+  const m=new Match({duo:true,mode:'duel',minutes:3,arena:0}),t=new Recording(m,[])
+  for(const s of [-1,1]){
+   m.phase='live'
+   for(let i=0;i<1200;i++){m.step();t.capture(m)}
+   m.ball.p.set(0,5,164*s)
+   for(let i=0;i<500;i++){m.step();t.capture(m)}
+  }
+  const db=storeReplays(folder),full=t.finish(),clip=goalClip(t,1)
+  assert.equal(clip.meta.goals.length,1);assert.deepEqual(clip.meta.score,[1,1])
+  assert.ok(clip.meta.frames<=rate*10)
+  const a=await db.save(full.meta,full.frames),b=await db.save(clip.meta,clip.frames)
+  await db.rename(a,'Our match');await db.rename(b,'Last second goal')
+  const reopened=storeReplays(folder),rows=await reopened.list()
+  assert.equal(rows.find(r=>r.kind==='match').name,'Our match')
+  assert.equal(rows.find(r=>r.kind==='goal').name,'Last second goal')
+  await reopened.remove(a)
+  const pb=new Playback(await reopened.load(b))
+  assert.equal(pb.seek(pb.duration).phase,'goal')
+  await reopened.remove(b);assert.deepEqual(await reopened.list(),[])
+ }finally{await rm(folder,{recursive:true,force:true})}
+})

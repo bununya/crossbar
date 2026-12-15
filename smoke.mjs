@@ -31,5 +31,24 @@ export async function run({api,o,start,home,show,demo,get}){
  for(let k of ['KeyW','ArrowUp','ShiftLeft','ArrowLeft'])key(k,false)
  for(let i of [1,2]){Object.assign(o,{hitboxes:false,grass:false,duo:false,free:false,arena:i,mode:'teams',limit:1});start();get().wait=0;await until(()=>get().phase==='live','Kickoff')}
  await snap('solo')
- get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',get().phase);await until(()=>get().wait<2.85,'Replay');key('KeyJ');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',get().phase);await snap('end')
+ get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',get().phase);await until(()=>get().wait<2.85,'Replay');key('KeyJ');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',get().phase)
+ const click=text=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===text).click()
+ click('Main menu');click('Replays')
+ await until(()=>document.querySelector('.watch'),'Saved match')
+ document.querySelector('.watch').click()
+ await until(()=>document.querySelector('#cam'),'Replay player')
+ const camera=document.querySelector('#cam')
+ for(const mode of ['ball','0','free','cinema']){
+  camera.value=mode;camera.dispatchEvent(new Event('change'));await wait(110)
+ }
+ document.querySelector('.marker').click()
+ await wait(180)
+ if(!document.querySelector('#elapsed').textContent)throw Error('Replay did not render')
+ key('Escape');key('Escape',false)
+ await until(()=>document.querySelector('.watch'),'Replay list')
+ click('Goal clips')
+ await until(()=>document.querySelector('.watch'),'Saved goal clip')
+ document.querySelector('.watch').click()
+ await until(()=>document.querySelectorAll('.marker').length===1,'Individual goal')
+ await snap('end')
 }

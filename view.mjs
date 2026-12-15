@@ -271,6 +271,7 @@ function overlay(m,c,i,w,h,clock,delta){
   digits(score,dir*75,22,(score.length===1?33:score.length===2?25:18)*(1+.11*pulse))
  }
  ctx.restore()
+ if(!c)return
  const a=meters[i]??={level:c.fuel,prev:c.fuel,flash:0}
  if(c.fuel>a.prev)a.flash=1
  a.prev=c.fuel;a.flash=Math.max(0,a.flash-delta*2.7)
@@ -387,10 +388,70 @@ export function burst(type,c){
 function project(p,cam,w,h){
  let t=p.clone().project(cam);return [(1+t.x)*w/2,(1-t.y)*h/2,t.z>1||t.z<0]
 }
-export function draw(delta,preview,inputs,replay,garage=false){
- const o=config,m=game,t=performance.now()/1000,W=hud.width,H=hud.height
+// Playback has its own camera and clock. Seeking never advances the simulation.
+export function replayCamera(pb,cam,keys,delta){
+ const m=pb.match,b=m.ball.p,mode=pb.camera,eye=cam.position
+ const previousEye=eye.clone()
+ const focus=b.clone()
+ if(mode==='free'){
+  if(!pb.rig){
+   const z=b.z>100?-1:1
+   pb.rig={pos:new V(b.x,Math.min(57,b.y+12),b.z+34*z),yaw:z<0?PI:0,pitch:-.34}
+  }
+  const rig=pb.rig
+  cam.rotation.set(rig.pitch,rig.yaw,0,'YXZ')
+  const axis=(a,b)=>Number(keys.has(a))-Number(keys.has(b))
+  const move=new V(axis('KeyD','KeyA'),0,axis('KeyS','KeyW')).applyQuaternion(cam.quaternion)
+  move.y+=axis('KeyE','KeyQ')
+  rig.pos.addScaledVector(move.clampLength(0,1),delta*(keys.has('ShiftLeft')?90:32))
+  eye.copy(rig.pos)
+ }else if(mode==='ball'){
+  const v=m.ball.v
+  const heading=new V(v.x,0,v.z)
+  if(heading.lengthSq()<4)heading.set(0,0,b.z>0?1:-1)
+  eye.copy(b).addScaledVector(heading.normalize(),-20);eye.y+=8
+ }else if(mode==='cinema'){
+  const side=b.x>0?1:-1
+  // Keep a consistent sideline across midfield and tighten on goal approaches.
+  const end=Math.abs(b.z)>112
+  const flank=Math.floor(pb.time/9)%2?1:-1
+  eye.set(clamp(b.x+flank*(end?29:47),-114,114),Math.min(53,b.y+(end?17:26)),b.z*.76+Math.sin(pb.time*.42)*11)
+  if(Math.abs(eye.x-b.x)<10)eye.x=b.x-side*25
+ }else{
+  const c=m.cars[Number(mode)]
+  const heading=forward(c);heading.y=0;heading.normalize()
+  eye.copy(c.p).addScaledVector(heading,-config.distance);eye.y+=config.height
+  focus.copy(c.p).addScaledVector(heading,3);focus.y+=config.angle*.1
+  if(c.demo){eye.copy(b);eye.y+=18;eye.z+=25;focus.copy(b)}
+ }
+ const cut=mode==='cinema'?Math.floor(pb.time/9):0
+ if(mode!=='free'&&!pb.resetTrails&&pb.lastMode===mode&&pb.lastCut===cut&&eye.distanceToSquared(previousEye)<80*80){
+  eye.lerp(previousEye,Math.exp(-(pb.playing?delta:0)*(mode==='ball'?8:14)))
+ }
+ pb.lastMode=mode;pb.lastCut=cut
+ for(let i=0;i<3;i++){
+  const [d,n]=boundary(eye,.5)
+  if(d<.5)eye.addScaledVector(n,.5-d)
+ }
+ if(mode==='free')pb.rig.pos.copy(eye)
+ else cam.lookAt(focus)
+ cam.ready=false
+}
+
+export function draw(delta,preview,inputs,replay,garage=false,pb=null){
+ const o=config,m=game,t=pb?pb.time:performance.now()/1000,W=hud.width,H=hud.height
  ctx.clearRect(0,0,W,H)
  let b=replay?.at(-1)||m.ball
+ if(pb){
+  if(pb.cut){
+   tracks.count=cursor=0;previous.clear()
+   for(const p of particles)scene.remove(p)
+   particles=[]
+   if(blast)animateBlast({wait:0,phase:'live'})
+   pb.cut=false
+  }
+  if(m.phase==='goal'&&!blast&&m.wait>2.9)explode(b.p)
+ }
  animateBlast(m)
  ball.visible=ring.visible=m.phase!=='goal'||!!replay
  if(sphereLines){sphereLines.visible=ball.visible;sphereLines.position.copy(b.p)}
@@ -404,6 +465,7 @@ export function draw(delta,preview,inputs,replay,garage=false){
  cars.forEach((a,i)=>{
  let c=replay?.[i]||m.cars[i];a.position.copy(c.p).add(new V(0,.6944-floorHeight,OFFSET.z).applyQuaternion(c.q));a.quaternion.copy(c.q)
  a.visible=!c.demo
+ if(pb?.resetTrails)trails[i](false,0)
  trails[i](a.visible&&c.supersonic&&m.phase==='live'&&!preview,delta)
  if(boxes[i])boxes[i].visible=a.visible
  if(!a.visible){previous.delete(c);return}
@@ -419,7 +481,7 @@ export function draw(delta,preview,inputs,replay,garage=false){
  animatePads(m,t)
  if(grass)grass.material.uniforms.time.value=t
  particles=particles.filter(a=>{a.position.addScaledVector(a.v,delta);a.rotation.x+=delta*8;a.v.y-=delta*17;if((a.life-=delta)<=0){scene.remove(a);return false}return true})
- let split=!preview&&!replay&&m.o.duo,vert=split&&o.split===0,w=W/(vert?2:1),h=H/(split&&!vert?2:1)
+ let split=!pb&&!preview&&!replay&&m.o.duo,vert=split&&o.split===0,w=W/(vert?2:1),h=H/(split&&!vert?2:1)
  let rw=target.width*w/W,rh=target.height*h/H
  const direct=!o.aa&&!o.ao&&!o.bloom&&!o.motion
  renderer.setRenderTarget(direct?null:target);renderer.setScissorTest(true)
@@ -427,7 +489,11 @@ export function draw(delta,preview,inputs,replay,garage=false){
  for(let i=0;i<(split?2:1);i++){
  let cam=cams[i],c=m.cars[i],v=inputs[i]||{},speed=c.v.length()/72
  cam.aspect=w/h;cam.fov=preview?34:o.fov+speed*6;cam.clearViewOffset()
- if(preview){
+ if(pb){
+ cam.fov=pb.camera==='cinema'?53:o.fov
+ replayCamera(pb,cam,inputs,pb.cameraDelta)
+ pb.resetTrails=false
+ }else if(preview){
  let angle=orbit+(garage?2.21:.84+Math.sin(t*.19)*.24)
  cam.position.set(Math.sin(angle)*8.5,2.58,-Math.cos(angle)*8.5).add(c.p)
  cam.lookAt(c.p.clone().add(new V(0,.16,0)));cam.setViewOffset(w,h,-w*.193,0,w,h)
@@ -469,6 +535,15 @@ export function draw(delta,preview,inputs,replay,garage=false){
  }else{renderer.setViewport(x,y,rw,rh);renderer.setScissor(x,y,rw,rh)}
  renderer.render(scene,cam)
  if(preview)continue
+ if(pb){
+  if(!pb.clean){
+   const clock=m.ot?'OT':!isFinite(m.clock)?'∞':Math.floor(Math.ceil(m.clock)/60)+':'+String(Math.ceil(m.clock)%60).padStart(2,'0')
+   overlay(m,null,0,w,h,clock,delta)
+   if(m.phase==='goal')label(m.scorer+' SCORES',w/2,h*.24,23,'#ffcf54',true)
+   if(m.phase==='kick')label(Math.ceil(m.wait),w/2,h*.36,48,'#ffcf54')
+  }
+  continue
+ }
  if(replay){label('REPLAY',W/2,H-35,17,'#fff',true);continue}
  ctx.save();ctx.translate(vert?i*w:0,split&&!vert?i*h:0);ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip()
  let u=clamp(Math.min(w/630,h/410),.68,1.35)
