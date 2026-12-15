@@ -1,14 +1,60 @@
 {
   "name": "crossbar",
   "productName": "Crossbar",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "main": "main.cjs",
   "type": "module",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests.mjs"
+    "test": "node --test tests.mjs",
+    "dist:win": "electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
-    "electron": "45.5.0"
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "description": "Local arcade car soccer for Windows",
+  "author": "Bununya",
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "build": {
+    "appId": "com.bununya.crossbar",
+    "productName": "Crossbar",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "*.cjs",
+      "*.mjs",
+      "*.js",
+      "style.css",
+      "index.html",
+      "badge.png",
+      "THREE-LICENSE",
+      "package.json"
+    ],
+    "win": {
+      "icon": "Crossbar.ico",
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "Crossbar-${version}-Windows-x64-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "bununya",
+      "repo": "crossbar",
+      "releaseType": "release"
+    }
   }
 }

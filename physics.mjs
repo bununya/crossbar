@@ -162,10 +162,20 @@ export class Match{
  Object.assign(c,{fuel:this.o.free||this.o.unlimited?100:100/3,extra:0,omega:new V(),pitchLock:0,hand:0,boostTicks:0,recover:0,hold:0,held:false,ground:true,lock:0,flip:0,jumps:0,think:0,input:{},boost:false,slide:false,air:0,prev:false,travel:0,hit:0,steer:0})
  }
  this.ball={p:new V(0,R,0),v:new V(),spin:new V(),q:new Q()}
+ // The diagonal spawn is closest. Commit one bot per side until first touch.
+ this.kickoff=[0,1].map(team=>this.cars.filter(c=>!c.id&&c.team===team)
+  .sort((a,b)=>a.p.lengthSq()-b.p.lengthSq())[0])
+ this.kickoffEnd=this.time+3.5
  this.last=this.before=null;this.won=false;this.phase=this.o.free?'live':'kick';this.wait=3;this.pads.forEach(p=>p.t=0)
  }
  bot(c){
  const k=+this.o.difficulty||0,b=this.ball,s=c.team?-1:1
+ if(!this.last&&this.time<this.kickoffEnd&&hypot(b.p.x,b.p.z)<.1&&b.v.lengthSq()<.1){
+  if(this.kickoff[c.team]!==c)return {}
+  const f=forward(c),dir=flat(b.p).sub(flat(c.p))
+  const angle=Math.atan2(f.x*dir.z-f.z*dir.x,f.dot(dir))
+  return {gas:1,steer:clamp(angle*3,-1,1),boost:true}
+ }
  if((c.think-=dt)>0)return c.input
  c.think=[.25,.105,.045][k]
  const distance=flat(b.p).distanceTo(flat(c.p)),lead=Math.min(distance/57,[.2,.57,1.1][k])

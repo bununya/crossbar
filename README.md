@@ -21,10 +21,12 @@ Use Settings → Controls to rebind inputs. Press jump a second time with a dire
 
 ## Windows releases
 
-[Download Crossbar for Windows x64](https://github.com/bununya/crossbar/releases/latest/download/Crossbar-Windows-x64.zip)
+Download the **Windows x64 Setup.exe** from [GitHub Releases](https://github.com/bununya/crossbar/releases/latest). Launch Crossbar from the Start menu or desktop shortcut.
 
-For a first install or an upgrade from 0.2.0 or earlier, extract the entire Windows ZIP to a new writable folder. Run Crossbar.exe. Keep the files together.
+With **Automatic updates** enabled, Crossbar downloads new releases in the background. The main menu and Settings show progress. Choose **Restart and install** when you're done playing. Leave **Run Crossbar** checked on the final installer page to reopen the game, or clear it to finish without launching. Closing the game normally skips installation. Matches work offline.
 
-Starting with 0.3.0, close the game and double-click **Update Crossbar.cmd** beside Crossbar.exe, or choose **Update** in the game when offered. The updater verifies the game package against GitHub's SHA-256 digest, installs it and starts Crossbar. It needs internet for updates. Matches run offline. If a release changes the desktop runtime, download the full Windows ZIP again. The smaller Crossbar-Update ZIP is for the updater.
+Existing portable copies from 0.3–0.5 can use the old **Update** button once to receive the new updater. After your first Setup installation, use the new shortcut instead of the old ZIP folder. The smaller Crossbar-Update ZIP is for legacy updaters only.
 
-Choose **Garage → Chassis** for Kestrel, Tempest or Forge. Compare **Realistic grass** on and off with the **FPS counter** in **Settings → Graphics**.
+
+
+Open **Garage** to preview all 11 cars, including the Fennec and Octane adaptations. Each chassis uses the same hitbox.

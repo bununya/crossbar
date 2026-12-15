@@ -42,11 +42,21 @@ function back(){
  else if(screen==='settings'&&game)show('pause')
  else if(screen!=='home')home()
 }
-function check(){
- update='Checking…';if(screen==='home'||screen==='settings')render(true)
- api.check().then(r=>{update=r;if(screen==='home'||screen==='settings')render(true)})
+let downloaded=0
+function check(){api.check()}
+api.onUpdate((status,percent)=>{
+ update=status;downloaded=percent
+ const el=$('[data-update]')
+ if(!el)return
+ el.textContent=updateLabel()
+ el.classList.toggle('hot',status==='ready')
+})
+function updateLabel(){
+ return ({checking:'Checking…',current:'Up to date',downloading:'Downloading '+downloaded+'%',ready:'Restart and install',installing:'Installing…',unsupported:'Windows only',error:'Update failed • Retry'})[update]||'Check for updates'
 }
-function updates(){return update.startsWith('v')?btn('Update and restart '+update,()=>api.download(),'hot'):btn(update||'Check for updates',check)}
+function updates(){
+ return '<button data-update class="'+(update==='ready'?'hot':'')+'" data-id="'+action(()=>update==='ready'?api.install():check())+'">'+updateLabel()+'</button>'
+}
 function switchPlayer(){return '<nav>'+[0,1].map(i=>btn('Player '+(i+1),()=>{player=i;render();if(screen==='garage')updatePreview(looks[player],player)},player===i?'on':'')).join('')+'</nav>'}
 function setup(){
  let s=select('Local players',o,'duo',[[false,'Solo'],[true,'Split screen']],()=>{if(!o.duo&&o.mode==='coop')o.mode='duel'})
@@ -59,7 +69,7 @@ function setup(){
  }
  return s+btn(o.free?'Start free play':'Start match',start,'hot')
 }
-const chassis=['Veloce','Ridge','Switch','Pico','Strata','Atlas','Kestrel','Tempest','Forge']
+const chassis=['Veloce','Ridge','Switch','Pico','Strata','Atlas','Kestrel','Tempest','Forge','Fennec','Octane']
 function garage(){
  const a=looks[player],photos=catalogue()
  const refresh=()=>updatePreview(a,player)
@@ -92,7 +102,7 @@ function graphics(){
 }
 function settings(){
  let s='<nav>'+tabs.map((t,i)=>btn(t,()=>{tab=i;capture=null;render()},tab===i?'on':'')).join('')+'</nav>'
- if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Check for updates at startup','updates')+updates()
+ if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Automatic updates','updates')+updates()
  if(tab===1)s+=controls()
  if(tab===2)s+=slider('Distance',o,'distance',4,13,.5)+slider('Height',o,'height',1,7,.25)+slider('Aim height',o,'angle',-8,18)+slider('Field of view',o,'fov',48,100)+slider('Stiffness',o,'stiffness',3,30)+slider('Shake %',o,'shake',0,100)+bool('Invert vertical look','invert')
  if(tab===3){s+=graphics();dirty=true}
@@ -104,7 +114,7 @@ function render(keep=false){
  actions=[];main.className=['settings','pause','end'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s=''
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.5.0<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.6.0<br>'+updates()+'</footer>'
  else if(screen==='end'){
  s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)
@@ -203,5 +213,8 @@ function loop(now){
  draw(game&&!live?0:delta,!game,inputs,replay,screen==='garage')
 }
 home();display();requestAnimationFrame(loop)
-if(!test&&o.updates)check()
+if(!test){
+ if(o.updates)check()
+ setInterval(()=>{if(o.updates)check()},4*60*60*1000)
+}
 if(test)import('./smoke.mjs').then(({run})=>run({api,o,start,home,show,demo,get:()=>game}))

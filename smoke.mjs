@@ -12,9 +12,9 @@ export async function run({api,o,start,home,show,demo,get}){
  await snap('menu')
  show('garage');demo()
  const cards=()=>Array.from(document.querySelectorAll('.catalogue button'))
- if(cards().length!==9)throw Error('Missing garage previews')
+ if(cards().length!==11)throw Error('Missing garage previews')
  await Promise.all(cards().map(b=>b.querySelector('img').decode()))
- for(let i of [0,6,8]){
+ for(let i of [0,6,8,9,10]){
   cards()[i].click()
   if(!cards()[i].classList.contains('selected'))throw Error('Chassis selection failed')
  }

@@ -57,7 +57,7 @@ test('simulated matches stay bounded at all difficulties',()=>{
 test('procedural meshes and all arenas construct with finite geometry',()=>{
  globalThis.document={createElement:()=>({getContext:()=>new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]||(()=>{})})})}
  let s=new Scene();s.add(football())
- for(let model=0;model<9;model++)s.add(car({model,paint:'#4572ff',trim:'#ffee88',trail:'#00ffaa',finish:1,wheel:2,decal:1},0))
+ for(let model=0;model<11;model++)s.add(car({model,paint:'#4572ff',trim:'#ffee88',trail:'#00ffaa',finish:1,wheel:2,decal:1},0))
  for(let arena=0;arena<3;arena++)stadium(s,{arena,grass:arena>0,detail:arena,shadows:arena,textures:arena})
  s.traverse(a=>{if(a.geometry)assert(a.geometry.attributes.position.array.every(Number.isFinite))})
 })
@@ -240,4 +240,72 @@ test('corner normals follow one continuous arc and ramps taper to zero at posts'
   close(distance,0);close(normal.x,-x);close(normal.z,-z)
  }
  close(rampRadius(27.89),0);close(rampRadius(42),8)
+})
+
+test('each bot team commits one attacker immediately at every kickoff',()=>{
+ for(const difficulty of [0,1,2])for(const opts of [{},{mode:'teams'},{mode:'teams',duo:true},{mode:'coop',duo:true}]){
+  const m=new Match({...opts,difficulty})
+  for(let round=0;round<2;round++){
+   if(round){m.phase='goal';m.wait=0;m.step();assert.equal(m.phase,'kick')}
+   while(m.phase==='kick')m.step()
+   m.step()
+   const bots=m.cars.filter(c=>!c.id)
+   for(const team of new Set(bots.map(c=>c.team)))
+    assert.equal(bots.filter(c=>c.team===team&&c.boost).length,1)
+   const attackers=bots.filter(c=>c.boost)
+   for(let i=0;i<280&&!m.last;i++)m.step()
+   assert.ok(m.last)
+   for(const c of attackers)assert.ok(c.p.length()<6)
+   for(const c of bots.filter(c=>!attackers.includes(c)))assert.ok(Math.abs(c.p.z)>100)
+   m.step()
+   assert.ok(bots.every(c=>c.think>0))
+  }
+ }
+})
+
+import setupUpdates from './updates.cjs'
+import {EventEmitter} from 'node:events'
+test('only explicit restart launches the interactive installer once after download',async()=>{
+ const updater=new EventEmitter(),states=[],launches=[]
+ let checks=0
+ updater.checkForUpdates=async()=>{checks++;return {}}
+ updater.quitAndInstall=(...args)=>launches.push(args)
+ const ui=setupUpdates(updater,(...state)=>states.push(state))
+ await ui.check()
+ assert.equal(updater.autoDownload,true)
+ assert.equal(updater.autoInstallOnAppQuit,false)
+ assert.equal(updater.autoRunAppAfterInstall,false)
+ updater.emit('update-available')
+ updater.emit('download-progress',{percent:54.6})
+ assert.deepEqual(states.at(-1),['downloading',54])
+ await ui.check();ui.install()
+ assert.equal(launches.length,0)
+ updater.emit('update-downloaded')
+ await ui.check()
+ assert.equal(checks,1)
+ assert.deepEqual(states.at(-1),['ready',100])
+ ui.install();ui.install()
+ assert.deepEqual(launches,[[false,false]])
+})
+test('download errors allow retry and never launch setup',async()=>{
+ const updater=new EventEmitter()
+ let state,launched=false
+ updater.checkForUpdates=async()=>({downloadPromise:Promise.reject(Error('offline'))})
+ updater.quitAndInstall=()=>{launched=true}
+ const ui=setupUpdates(updater,s=>state=s)
+ await ui.check();ui.install()
+ assert.equal(state,'error');assert.equal(launched,false)
+ updater.checkForUpdates=async()=>{updater.emit('update-not-available');return {}}
+ await ui.check()
+ assert.equal(state,'current')
+})
+
+test('even an easy bot contests a full boost straight kickoff',()=>{
+ const m=new Match({difficulty:0})
+ m.phase='live'
+ run(m,271,[{gas:1,boost:true}])
+ assert.ok(m.cars.every(c=>c.hit>0))
+ assert.ok(Math.abs(m.ball.p.z)<3)
+ run(m,330,[{gas:1,boost:true}])
+ assert.deepEqual(m.score,[0,0])
 })

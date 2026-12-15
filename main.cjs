@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain,shell,screen}=require('electron')
+const {app,BrowserWindow,ipcMain,screen}=require('electron')
 const path=require('path'),fs=require('fs')
 const smoke=process.argv.includes('--smoke')
 if(smoke)app.setPath('userData',fs.mkdtempSync(path.join(require('os').tmpdir(),'crossbar-')))
@@ -21,24 +21,18 @@ app.whenReady().then(()=>{
  if(mode===1){win.setMenuBarVisibility(false);const outer=win.getBounds(),inner=win.getContentBounds();win.setBounds({x:bounds.x-(inner.x-outer.x),y:bounds.y-(inner.y-outer.y),width:bounds.width+outer.width-inner.width,height:bounds.height+outer.height-inner.height})}
  if(mode===2){win.unmaximize();win.setContentSize(Math.min(workArea.width-20,w),Math.min(workArea.height-40,Math.round(w*9/16)));win.center()}
  })
- const repo='bununya/crossbar'
- ipcMain.handle('check',async()=>{
- try{
- let r=await fetch('https://api.github.com/repos/'+repo+'/releases/latest',{signal:AbortSignal.timeout(6500),headers:{'User-Agent':'Crossbar'}})
- if(r.status===404)return 'No release yet'
- if(!r.ok)throw Error()
- let data=await r.json(),tag=data.tag_name
- if(!/^v\d+\.\d+\.\d+$/.test(tag)||!data.assets.some(a=>a.name==='Crossbar-Windows-x64.zip'))return 'No compatible release'
- let old=app.getVersion().split('.').map(Number),next=tag.slice(1).split('.').map(Number)
- for(let i=0;i<3;i++){if(next[i]>old[i])return tag;if(next[i]<old[i])break}
- return 'Up to date'
- }catch{return 'Offline • try again'}
+ let updater
+ if(app.isPackaged&&process.platform==='win32'){
+  updater=require('electron-updater').autoUpdater
+  // Upgrades from the portable ZIP only replace resources/app.
+  if(!fs.existsSync(path.join(process.resourcesPath,'app-update.yml')))
+   updater.updateConfigPath=path.join(__dirname,'app-update.yml')
+ }
+ const updates=require('./updates.cjs')(updater,(status,percent)=>{
+  if(!win.isDestroyed())win.webContents.send('update-state',status,percent)
  })
- ipcMain.on('download',async()=>{
-  const updater=path.join(path.dirname(process.execPath),'CrossbarUpdater.exe')
-  if(fs.existsSync(updater)&&!(await shell.openPath(updater)))app.quit()
-  else shell.openExternal('https://github.com/'+repo+'/releases/latest')
- })
+ ipcMain.on('check',()=>updates.check())
+ ipcMain.on('install',()=>updates.install())
  if(smoke){
  win.webContents.on('console-message',(_,d)=>console.log(d.message))
  ipcMain.on('snapshot',async(_,name)=>{if(!['menu','split','garage','solo','end'].includes(name))return

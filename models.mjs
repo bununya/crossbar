@@ -365,18 +365,28 @@ export function stadium(scene,o){
 function racer(o,team){
  const root=new T.Group(),body=new T.Group(),wheels=[],jets=[]
  root.scale.setScalar(1.12);root.add(body)
- const buggy=o.model===6,hatch=o.model===8
+ const fennec=o.model===9,octane=o.model===10
+ const buggy=o.model===6||octane,hatch=o.model===8||fennec
  const paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.76,.21,.32][o.finish],metalness:[.04,.25,.55][o.finish]})
  const glass=new T.MeshStandardMaterial({color:0x122339,roughness:.1,metalness:.42})
  const alloy=mat(silver),accent=new T.MeshStandardMaterial({color:o.trim}),led=lit(0xeaffff),red=lit(0xff3020),flame=lit(o.trail)
  if(hatch)root.scale.set(1.145,1.12,.99)
+ if(octane)root.scale.set(1.07,1.12,1.015)
  const l=buggy?1.77:hatch?1.84:2.1
- const deck=buggy?.33:hatch?.49:.25,roof=buggy?1.03:hatch?.93:.72
+ const deck=octane?.29:fennec?.44:buggy?.33:hatch?.49:.25,roof=octane?.96:fennec?.98:buggy?1.03:hatch?.93:.72
  const nose=buggy?.46:hatch?.94:.97,waist=buggy?.76:1.06
- const front=buggy?-.31:hatch?-.32:-.14,rear=buggy?.51:hatch?1.24:.66
- const width=buggy?.56:hatch?.86:.74
+ const front=octane?-.49:fennec?-.28:buggy?-.31:hatch?-.32:-.14,rear=octane?.43:fennec?1.36:buggy?.51:hatch?1.24:.66
+ const width=octane?.59:fennec?.91:buggy?.56:hatch?.86:.74
+ if(octane){
+  hull(body,paint,[[-l,.39,-.23,.045],[-1.28,.54,-.27,.245],[-.72,.78,-.29,.49],[.19,.87,-.28,.49],[.73,.78,-.24,.42],[1.56,.56,-.17,.33],[l,.45,-.12,.26]])
+  hull(body,glass,[[-1.19,.53,.21,.31],[front,.55,.34,.91],[rear,.55,.35,.91],[.91,.59,.36,.5]])
+  hull(body,black,[[.55,.51,.4,.65],[.87,.52,.39,.77],[1.38,.48,.29,.58]])
+  for(let i=-2;i<=2;i++)box(body,black,i*.12,.995,.32,.056,.115,.2).rotation.x=.29
+  for(let i=-3;i<=3;i++)box(body,alloy,i*.079,.015,-l-.077,.023,.18,.028).rotation.x=.13
+ }else{
  hull(body,paint,[[-l,nose,-.24,deck-.19],[-l+.27,nose+.09,-.28,deck-.11],[-.85,waist,-.32,deck],[.48,waist,-.32,deck+.025],[l-.35,buggy?.67:1.095,-.31,deck+.07],[l,buggy?.61:1,-.24,deck]])
  hull(body,glass,[[-.97,width+.04,deck-.04,deck+.04],[front,width-.06,deck-.02,roof-.04],[rear,width-.06,deck,roof-.04],[l-.14,width+.04,deck,deck+.11]])
+ }
  hull(body,paint,[[front-.04,width-.08,roof-.075,roof+.035],[front+.17,width,roof-.09,roof+.08],[rear,width,roof-.07,roof+.055],[rear+.1,width-.05,roof-.1,roof+.025]])
  box(body,black,0,-.25,-l,2*nose+.14,.14,.16)
  box(body,black,0,deck-.27,-l-.025,nose*1.94,.24,.08)
@@ -390,6 +400,31 @@ function racer(o,team){
   rail(black,[width,deck,.28],[width-.045,roof,.32],.061)
   rail(paint,[waist,-.25,-.8],[waist,-.25,.86],.15)
   rail(accent,[waist+.055,-.19,-.74],[waist+.055,-.09,.76],.048)
+  if(octane){
+   rail(paint,[.57,.29,-1.19],[.54,.94,front],.093)
+   rail(paint,[.55,.94,rear],[.64,.39,.89],.12)
+   rail(black,[.26,-.27,-1.84],[.25,.14,-1.79],.053)
+   rail(alloy,[.26,-.25,-1.84],[.61,-.19,-1.76],.046)
+   box(body,black,s*.32,.64,.99,.34,.22,.53).rotation.x=.29
+   box(body,red,s*.34,.72,.98,.18,.12,.38).rotation.x=.29
+   for(let a of [-1,1]){
+    const z=a*1.18
+    for(let i=-5;i<=5;i++){
+     const angle=i*.158
+     box(body,paint,s*1.012,-.095+.627*Math.cos(angle),z+.627*Math.sin(angle),.475,.075,.117).rotation.x=angle
+    }
+   }
+  }
+  if(fennec){
+   rail(black,[1.087,-.21,.18],[1.088,.42,.53],.132)
+   rail(accent,[1.105,-.21,.31],[1.105,.41,.65],.046)
+   rail(paint,[.94,.47,.88],[.87,.97,.88],.087)
+   box(body,black,s*.82,.406,-1.05,.12,.07,.43).rotation.x=-.11
+   box(body,paint,s*.95,.51,1.34,.18,.32,.32)
+   box(body,black,s*.71,roof+.13,1.36,.07,.2,.14)
+   box(body,black,s*1.075,.268,-.77,.06,.155,.34)
+   box(body,led,s*1.11,.29,-.86,.024,.047,.11)
+  }
   if(o.decal){
    const x=o.decal===1?.13:width*.66
    rail(accent,[x,deck-.175,-l],[x,deck-.094,-l+.27],.068)
@@ -418,8 +453,13 @@ function racer(o,team){
    const fender=mesh(body,new T.TorusGeometry(r+.071,buggy?.052:.078,10,32,buggy?1.88:PI),buggy?paint:black,s*(buggy?.96:1.079),r-.62,z)
    fender.rotation.order='YXZ';fender.rotation.y=PI/2;fender.rotation.z=buggy?.63:0
   }
-  if(buggy||hatch){
-   const x=buggy?.32:.73
+  if(fennec){
+   box(body,black,s*.69,.176,-l-.065,.53,.22,.095)
+   box(body,led,s*.68,.203,-l-.12,.39,.077,.025)
+   box(body,led,s*.86,.151,-l-.12,.035,.121,.025)
+   box(body,alloy,s*.78,-.21,-l-.1,.385,.065,.07)
+  }else if(buggy||hatch){
+   const x=octane?.51:buggy?.32:.73
    mesh(body,new T.CylinderGeometry(.148,.148,.115,20),black,x*s,deck-.235,-l-.065).rotation.x=PI/2
    mesh(body,new T.CylinderGeometry(.104,.104,.12,20),led,x*s,deck-.235,-l-.08).rotation.x=PI/2
   }else{
@@ -441,6 +481,14 @@ function racer(o,team){
   const jet=mesh(root,new T.ConeGeometry(.18,1,12),flame,s*ex,-.09,l+.55);jet.rotation.x=PI/2;jets.push(jet)
  }
  if(buggy){
+  if(octane){
+   for(let s of [-1,1]){
+    railWing(s)
+    box(body,paint,s*1.075,1.13,1.71,.08,.3,.62).rotation.x=.26
+   }
+   function railWing(s){bar(body,black,new V(s*.44,.29,1.38),new V(s*.62,1.1,1.7),.083)}
+   box(body,alloy,0,1.18,1.72,2.14,.078,.39).rotation.x=.18
+  }
   box(body,paint,0,1.1,1.69,2.06,.077,.48).rotation.x=.18
   box(body,accent,0,1.145,1.91,2.09,.075,.062)
   for(let j=0;j<5;j++)box(body,black,0,.87-.102*j,.84+.14*j,.97,.052,.145)
@@ -451,6 +499,11 @@ function racer(o,team){
    box(body,red,s*.68,.27,l+.074,.535,.06,.024)
    box(body,paint,s*.87,.64,1.49,.1,.51,.22).rotation.x=-.58
    box(body,black,s*.73,.412,-1.28,.19,.025,.4).rotation.x=-.1
+  }
+  if(fennec){
+   box(body,paint,0,roof+.207,1.48,2.02,.07,.42).rotation.x=.12
+   box(body,accent,0,roof+.24,1.67,2.03,.053,.065)
+   box(body,black,0,-.27,-l-.065,2.04,.115,.17)
   }
   box(body,paint,0,roof+.065,1.47,1.86,.095,.42)
   for(let i=-2;i<=2;i++)box(body,black,i*.142,deck-.25,-l-.077,.058,.18,.027)

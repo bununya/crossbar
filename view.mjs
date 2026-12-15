@@ -73,7 +73,7 @@ function buildOverlay(m){
  sphereLines=line(new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(vertices,3)),0x73ffff)
 }
 
-// Generate the nine catalogue images once, using the actual garage meshes.
+// Generate the catalogue images once, using the actual garage meshes.
 const photos=[]
 function releaseCar(a){
  a.traverse(o=>{
@@ -95,8 +95,8 @@ export function catalogue(){
  const ctx=cv.getContext('2d'),frame=ctx.createImageData(w,h)
  renderer.setRenderTarget(rt);renderer.setClearColor(0x11243c,1)
  try{
-  for(let model=0;model<9;model++){
-   const a=car({model,paint:['#52b1ff','#f29c42','#ec5353','#80d8cb','#987bff','#e5ecf4','#3e9afa','#f2be57','#86b6cc'][model],trim:'#fff2dd',trail:'#ffc854',wheel:0,finish:1,decal:0},0)
+  for(let model=0;model<11;model++){
+   const a=car({model,paint:['#52b1ff','#f29c42','#ec5353','#80d8cb','#987bff','#e5ecf4','#3e9afa','#f2be57','#86b6cc','#a4bccd','#f6f7fa'][model],trim:'#fff2dd',trail:'#ffc854',wheel:0,finish:1,decal:0},0)
    for(const jet of a.jets)jet.visible=false
    studio.add(a);renderer.render(studio,cam)
    renderer.readRenderTargetPixels(rt,0,0,w,h,pixels)
