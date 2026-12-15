@@ -221,28 +221,26 @@ function graphics(){
  return s
 }
 function settings(){
- let s='<header><h2>Settings</h2>'+btn('Back',back) +'<nav>'+tabs.map((t,i)=>btn(t,()=>{tab=i;deletingPreset=null;capture=null;render()},tab===i?'on':'')).join('')+'</nav></header><div class="options">'
+ let s='<nav>'+tabs.map((t,i)=>btn(t,()=>{tab=i;deletingPreset=null;capture=null;render()},tab===i?'on':'')).join('')+'</nav>'
  if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Save match replays','record')+bool('Automatic updates','updates')+updates()
  if(tab===1)s+=controls()
  if(tab===2)s+=slider('Distance',o,'distance',4,13,.5)+slider('Height',o,'height',1,7,.05)+slider('Aim height',o,'angle',-8,18)+slider('Field of view',o,'fov',48,100)+slider('Stiffness',o,'stiffness',3,30)+slider('Shake %',o,'shake',0,100)+bool('Invert vertical look','invert')
  if(tab===3){s+=graphics();dirty=true}
  if(tab===4)for(let k of ['master','engines','effects','crowd','ui'])s+=slider(k==='ui'?'Interface':k[0].toUpperCase()+k.slice(1),o,k,0,100)
- return s+'</div>'
+ return s
 }
 function render(keep=false){
  let scroll=keep?$('section')?.scrollTop:0,idx=keep?document.activeElement?.dataset.id:null
- actions=[];main.className=screen==='settings'?'wide settings':['pause','end','replays'].includes(screen)?'wide':screen
+ actions=[];main.className=['settings','pause','end','replays'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s=''
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.2<br>'+updates()+'</footer>'
- else if(screen==='settings')s=settings()
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.3<br>'+updates()+'</footer>'
  else if(screen==='replays')s='<h2>Replays</h2>'+replayList()+btn('Back',home)
  else if(screen==='end'){
  s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+(lastMatch?btn('Watch replay',()=>watchMatch(lastMatch)):'')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)
- else s+='<h2>'+(screen==='play'?(o.free?'Free play':'Match setup'):screen)+'</h2>'+({play:setup,garage})[screen]()+btn('Back',back)
+ else s+='<h2>'+(screen==='play'?(o.free?'Free play':'Match setup'):screen)+'</h2>'+({play:setup,garage,settings})[screen]()+btn('Back',back)
  main.innerHTML='<section>'+s+'</section>'
- main.querySelectorAll('.settings input[type=range]').forEach(fillRange)
  if(idx!=null)$('[data-id="'+idx+'"]')?.focus({preventScroll:true})
  $('section').scrollTop=scroll||0
 }
@@ -252,16 +250,11 @@ function colorChange(el){
  looks[player][k]=el.value
  updatePreview(looks[player],player,true)
 }
-function fillRange(el){
- el.style.setProperty('--fill',100*(el.value-el.min)/(el.max-el.min)+'%')
- el.nextSibling.textContent=el.value
-}
 main.oninput=e=>{
  if(e.target.dataset.color)colorChange(e.target)
- if(e.target.matches('.settings input[type=range]'))fillRange(e.target)
+ if(screen==='settings'&&e.target.type==='range')e.target.nextSibling.textContent=e.target.value
 }
 main.onchange=e=>{
- if(e.target.matches('.settings input[type=range]'))fillRange(e.target)
  if(e.target.dataset.color){colorChange(e.target);save()}
  else actions[e.target.dataset.id]?.(e.target)
 }
