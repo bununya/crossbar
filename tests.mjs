@@ -309,3 +309,93 @@ test('even an easy bot contests a full boost straight kickoff',()=>{
  run(m,330,[{gas:1,boost:true}])
  assert.deepEqual(m.score,[0,0])
 })
+
+test('unopposed straight and diagonal kickoffs stay below the bar',()=>{
+ for(const duo of [false,true])for(const unlimited of [false,true])for(const difficulty of [0,1,2]){
+  const m=new Match({duo,mode:duo?'coop':'duel',unlimited,difficulty})
+  m.phase='live'
+  // Leave the player in the match, but take them out of the shooting lane.
+  for(const c of m.cars)if(c.id)c.p.x=75
+  run(m,600)
+  assert.deepEqual(m.score,[0,1])
+  assert.ok(m.ball.p.y<12)
+ }
+})
+test('a goal launches every car once, then the replay can be skipped',()=>{
+ for(const sign of [-1,1]){
+  const m=new Match({duo:true,mode:'teams'})
+  m.phase='live';m.ball.p.set(0,5,sign*164);m.step()
+  const poses=m.cars.map(c=>c.q.clone())
+  for(const c of m.cars){
+   assert.ok(c.v.y>0&&c.v.z*sign<0)
+   assert.equal(c.ground,false)
+  }
+  run(m,80)
+  m.cars.forEach((c,i)=>{assert.ok(c.p.y>5);assert.ok(c.q.angleTo(poses[i])>1)})
+  assert.equal(m.score[0]+m.score[1],1)
+  m.wait=0;m.step()
+  assert.equal(m.phase,'kick')
+  assert.ok(m.cars.every(c=>c.v.lengthSq()===0&&c.ground))
+ }
+})
+import {G,L,BAR,ARCH,LIP,BACK,BEND} from './physics.mjs'
+test('both goal lips, upper corners and back net follow their curved collision surfaces',()=>{
+ for(const sign of [-1,1])for(let i=0;i<=16;i++){
+  const a=i*Math.PI/32,x=Math.cos(a),y=Math.sin(a)
+  for(const [p,n] of [
+   [new V(G+LIP-LIP*y,10,sign*(L+LIP-LIP*x)),new V(-y,0,-sign*x)],
+   [new V(G-ARCH+ARCH*x,BAR-ARCH+ARCH*y,sign*170),new V(-x,-y,0)],
+   [new V(G-BEND+BEND*x,10,sign*(BACK-BEND+BEND*y)),new V(-x,0,-sign*y)]]){
+   const [d,normal]=boundary(p,R)
+   close(d,0);close(normal.distanceTo(n),0)
+  }
+ }
+})
+test('opposing cars can pinch a ball sideways and a wall squeeze can drive it along the boards',()=>{
+ const m=new Match({free:true,duo:true})
+ for(const [i,c] of m.cars.entries()){c.p.set(2.5,floorHeight,i?-7:7);c.v.z=i?69:-69}
+ run(m,20,[{boost:true},{boost:true}])
+ assert.ok(m.ball.v.x < -70)
+ const wall=new Match({free:true}),c=wall.cars[0]
+ wall.ball.p.set(128-R,16,0);c.p.set(118,15.8,3.75)
+ c.q.setFromAxisAngle(new V(0,1,0),-Math.PI/2+.6);c.v.x=70;c.ground=false
+ run(wall,25)
+ assert.ok(wall.ball.v.z < -55)
+})
+
+test('Hard keeper defends angled ground shots and jumps to block lobs',()=>{
+ let stopped=0,airborne=0
+ for(const x of [-55,-25,0,25,55])for(const target of [-18,-9,0,9,18])
+ for(const speed of [40,65])for(const vy of [0,17]){
+  const m=new Match({difficulty:2}),keeper=m.cars[1]
+  keeper.p.z=-142;keeper.fuel=45;m.phase='live'
+  m.ball.p.set(x,R,-65);m.ball.v.set((target-x)*speed/95,vy,-speed)
+  let blocked=false
+  for(let i=0;i<360&&m.phase==='live';i++){
+   m.step()
+   if(!blocked&&m.last===keeper){
+    blocked=true
+    if(vy&&keeper.p.y>2)airborne++
+   }
+  }
+  if(blocked&&!m.score[0])stopped++
+ }
+ assert.ok(stopped>=85,'blocked '+stopped+' of 100')
+ assert.ok(airborne>=25,'airborne blocks '+airborne)
+})
+test('Hard teammates share a bounce forecast and cover an idle player',()=>{
+ const m=new Match({mode:'teams',difficulty:2})
+ m.phase='live';m.ball.p.set(116,16,0);m.ball.v.set(45,0,15)
+ const [player,mate,a,b]=m.cars
+ player.p.set(100,floorHeight,34);mate.p.set(0,floorHeight,110)
+ const start=m.ball.p.clone(),velocity=m.ball.v.clone()
+ m.bot(mate);m.bot(a)
+ const path=m.path
+ m.bot(b)
+ assert.equal(m.chasers[0],mate)
+ assert.equal(m.chasers[1],a)
+ assert.equal(m.path,path)
+ assert.ok(path.points[20].x<116)
+ assert.deepEqual(m.ball.p,start);assert.deepEqual(m.ball.v,velocity)
+ m.reset();assert.equal(m.chasers.length,0)
+})

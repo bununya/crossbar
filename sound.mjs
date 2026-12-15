@@ -22,7 +22,8 @@ export function audio(o,c){
 }
 export function sound(o,type,power=15){
  if(!ac)return
- let [f,end,d,v]=({ui:[1800,440,.065,.18],hit:[230,48,.28,1.35],bounce:[155,55,.21,.6],pad:[500,2100,.13,.21],goal:[450,1200,2.6,.57],jump:[120,700,.19,.5],flip:[740,110,.34,.58],crash:[500,50,.35,.86]})[type]||[]
+ if(type==='goal')sound(o,'blast')
+ let [f,end,d,v]=({blast:[240,37,.85,2.2],ui:[1800,440,.065,.18],hit:[230,48,.28,1.35],bounce:[155,55,.21,.6],pad:[500,2100,.13,.21],goal:[450,1200,2.6,.57],jump:[120,700,.19,.5],flip:[740,110,.34,.58],crash:[500,50,.35,.86]})[type]||[]
  if(!f)return
  let a=hiss(f,type==='goal'?.55:2),t=ac.currentTime
  a.filter.frequency.exponentialRampToValueAtTime(end,t+d)

@@ -9,15 +9,35 @@ const X=new V(1,0,0),Z=new V(0,0,1)
 export const W=128,L=160,H=64,G=892.755/32,BAR=642.775/32,GRAV=650/32
 const impulse=291.667/32
 export const CORNER=43.455844
+export const LIP=2.5,ARCH=6,BACK=187.5,BEND=5
 export function rampRadius(x){
- const u=clamp((abs(x)-G)/14,0,1)
+ const u=clamp((abs(x)-G-LIP)/(14-LIP),0,1)
  return 8*u*u*(3-2*u)
 }
 export function boundary(p,r){
  const x=abs(p.x),z=abs(p.z),sx=sign(p.x),sz=sign(p.z)
- if(z>L && x<G && p.y<BAR){
-  let d=[G-x,BAR-p.y,p.y,187.5-z],i=d.indexOf(Math.min(...d))
-  return [d[i],[new V(-sx,0,0),new V(0,-1,0),Y,new V(0,0,-sz)][i]]
+ // Clearance inside a rounded arch, swept through the lip and back net.
+ if(z>L-12&&x<G+LIP+3&&p.y<BAR+LIP+3){
+  const u=x-G+ARCH,v=p.y-BAR+ARCH
+  const side=Math.max(0,u),top=Math.max(0,v),len=hypot(side,top)
+  const gap=ARCH-(len||Math.max(u,v))
+  const face=len?new V(-sx*side/len,-top/len,0):u>v?new V(-sx,0,0):new V(0,-1,0)
+  let wall=gap
+  if(z<L+LIP){
+   const a=Math.max(0,gap+LIP),b=L+LIP-z
+   wall=hypot(a,b)-LIP
+   face.multiplyScalar(a);face.z=-sz*b;face.normalize()
+  }else if(z>BACK-BEND){
+   const a=Math.max(0,BEND-gap),b=z-BACK+BEND
+   wall=BEND-hypot(a,b)
+   face.multiplyScalar(a);face.z=-sz*b;face.normalize()
+  }
+  const rad=rampRadius(x)
+  if(rad>0&&wall<rad&&p.y<rad){
+   face.multiplyScalar(rad-wall).addScaledVector(Y,rad-p.y)
+   return [rad-face.length(),face.normalize()]
+  }
+  return p.y<wall?[p.y,Y]:[wall,face]
  }
  const opening=x<=G-r&&p.y<=BAR-r
  const radius=p.y>H/2?8:rampRadius(x)
@@ -144,6 +164,144 @@ function flipStep(c,pitch){
  if(c.flip<1e-6){c.flip=0;c.omega.setScalar(0)}
 }
 
+function rebound(b,step,match){
+ let [d,n]=boundary(b.p,R)
+ if(d<R){
+ b.p.addScaledVector(n,R-d)
+ let vn=b.v.dot(n)
+ if(vn<0){
+ if(vn<-5&&match)match.event('bounce',b,-vn)
+ // Contact-point slip gives backspin and topspin different rebounds.
+ const normalImpulse=-vn*(vn<-.8?1.6:1)
+ const slip=b.v.clone().addScaledVector(n,-vn).addScaledVector(b.spin.clone().cross(n),-R)
+ const drag=slip.multiplyScalar(-1/3.5).clampLength(0,.35*normalImpulse)
+ b.v.addScaledVector(n,normalImpulse).add(drag)
+ b.spin.addScaledVector(n.clone().cross(drag),-2.5/R)
+ }
+ }
+ if(b.p.y<=R+.001&&abs(b.v.y)<.3){
+  let scale=Math.max(0,1-.98*step/(b.v.length()||1))
+  b.v.multiplyScalar(scale);b.spin.multiplyScalar(scale)
+ }
+ b.v.clampLength(0,187.5);b.spin.clampLength(0,6);
+}
+// A short shared forecast includes spin, wall ricochets and rolling friction.
+// Sample at 30 Hz and refresh between decisions, never mutating the live ball.
+function forecast(m){
+ if(m.path&&m.path.ball===m.ball&&m.time-m.path.at<.05&&m.path.v.distanceToSquared(m.ball.v)<9)return m.path
+ const b={p:m.ball.p.clone(),v:m.ball.v.clone(),spin:m.ball.spin.clone()}
+ const points=[]
+ for(let i=1;i<=90;i++){
+  b.v.y-=GRAV/30;b.v.multiplyScalar(.97**(1/30));b.p.addScaledVector(b.v,1/30)
+  rebound(b,1/30)
+  points.push(b.p.clone())
+  if(abs(b.p.z)>L+R)break
+ }
+ return m.path={points,at:m.time,ball:m.ball,v:m.ball.v.clone()}
+}
+function angleTo(f,x,z){return Math.atan2(f.x*z-f.z*x,f.x*x+f.z*z)}
+function intercept(c,points){
+ const f=forward(c),speed=Math.max(0,c.v.dot(f))
+ let best=Infinity,chosen
+ for(let i=0;i<points.length;i++){
+  const p=points[i],t=(i+1)/30,x=p.x-c.p.x,z=p.z-c.p.z
+  const d=hypot(x,z),angle=abs(angleTo(f,x,z))
+  const turn=Math.max(0,angle-.14)*.39
+  const travel=Math.max(0,t-turn)
+  const pace=Math.min(43+Math.min(26,c.fuel*.85),Math.max(0,speed*Math.cos(angle))+travel*(c.fuel>3?32:18))
+  const miss=d-4-travel*pace
+  const height=Math.max(0,p.y-Math.max(4,c.p.y+3)-Math.min(10,t*15))
+  const cost=Math.max(0,miss)+height*3+t*8+turn*6
+  if(cost<best){chosen={p,t,d};best=cost}
+  if(miss<=0&&height===0)break
+ }
+ return chosen
+}
+function hardBot(m,c){
+ const b=m.ball,s=c.team?-1:1,f=forward(c),speed=f.dot(c.v)
+ const {points}=forecast(m),hit=intercept(c,points)
+ const mate=m.cars.find(a=>a.team===c.team&&a!==c)
+ const foes=m.cars.filter(a=>a.team!==c.team)
+ const danger=points.find(p=>s*p.z>L-6&&abs(p.x)<G+2&&p.y<BAR+1)
+ const dist=hypot(c.p.x-b.p.x,c.p.z-b.p.z)
+ const nearest=Math.min(...foes.map(a=>a.p.distanceTo(b.p)))
+ const pressure=nearest<19
+ const behind=(c.p.z-b.p.z)*s
+ const late=behind<-3&&dist>7
+ const rank=a=>{
+  const x=b.p.x-a.p.x,z=b.p.z-a.p.z
+  return hypot(x,z)+abs(angleTo(forward(a),x,z))*10+clamp(s*z*1.6,0,55)+Math.max(0,a.p.y-3)
+ }
+ let support=false
+ if(mate){
+  const diff=rank(c)-rank(mate)
+  let leader=m.chasers[c.team]
+  if(!leader||abs(diff)>7)leader=diff<0||diff===0&&m.cars.indexOf(c)<m.cars.indexOf(mate)?c:mate
+  // Take over for an idle human instead of waiting behind them.
+  if(mate.id&&mate.v.lengthSq()<4&&mate.p.distanceTo(b.p)>12)leader=c
+  m.chasers[c.team]=leader
+  support=leader!==c
+ }
+ let aim=hit.p.clone(),guard=false
+ if(danger){
+  // Cut off the shot while still goal-side. If beaten, race to the crossing.
+  if(late||s*hit.p.z>s*c.p.z+3||support)aim.set(clamp(danger.x,-G+1,G-1),danger.y,156*s)
+  if(support&&s*c.p.z<s*mate.p.z&&dist>20)aim.x*=.55
+ }else if(support||late||pressure&&dist>28&&s*b.p.z>0&&dist>nearest+15&&!mate){
+  guard=true
+  const line=clamp(Math.max(s*b.p.z,s*aim.z)+(support?90:45),support?75:40,145)
+  const lead=clamp(b.p.x+b.v.x*.55,-110,110)
+  aim.set(lead*clamp((159-line)/Math.max(15,163-s*b.p.z),.15,.82),0,s*line)
+ }else{
+  // Set up on the shooting side, then drive through the ball at contact.
+  const keeper=foes.reduce((a,v)=>!a||v.p.z*s<a.p.z*s?v:a,null)
+  const target=keeper&&s*keeper.p.z<-80?(keeper.p.x>0?-14:14):0
+  const offset=flat(aim).sub(new V(target,0,-s*L)).normalize()
+  const setup=clamp((hit.d-5)*.32,0,pressure?3:11)
+  aim.addScaledVector(offset,setup)
+  if(dist<12&&b.p.y<6)aim.lerp(b.p.clone().addScaledVector(b.v,.045),.75)
+ }
+ aim.x=clamp(aim.x,-124,124);aim.z=clamp(aim.z,-156,156)
+ let dir=flat(aim).sub(flat(c.p)),d=dir.length()
+ // Collect boost only when it lies on the route to the play.
+ if(c.fuel<28&&!danger&&d>25&&dist>24){
+  let best=0,pick
+  for(const pad of m.pads){
+   if(pad.t>0)continue
+   const x=pad.p.x-c.p.x,z=pad.p.z-c.p.z,along=(x*dir.x+z*dir.z)/d
+   const sideways=abs(x*dir.z-z*dir.x)/d
+   const value=(pad.big?9:4)-sideways-along*.028
+   if(along>6&&along<Math.min(60,d-11)&&sideways<along*.34&&value>best){best=value;pick=pad}
+  }
+  if(pick)dir=flat(pick.p).sub(flat(c.p))
+ }
+ const angle=angleTo(f,dir.x,dir.z),a=abs(angle)
+ const reverse=a>2.12&&d<(guard?55:18)&&speed<12
+ const steer=clamp((reverse?sign(angle)*Math.PI-angle:angle)*2.65,-1,1)
+ const desired=guard?Math.min(68,Math.max(0,(d-1)*2.45)):hit.p.y>7&&hit.t>.5?clamp(d/hit.t,10,69):71
+ const cap=Math.min(desired,a>1.45?19:a>.82?27:a>.48?40:72)
+ const gas=guard&&d<3?0:reverse?-1:speed>cap+4?-1:1
+ const aligned=a<.28
+ const boost=aligned&&speed<cap-2&&d>6&&gas>0
+ const toward=flat(b.p).sub(flat(c.p)).normalize()
+ const closing=Math.max(0,toward.dot(c.v)-toward.dot(b.v))
+ const eta=(dist-4)/Math.max(1,closing)
+ const high=hit.p.y>5&&hit.p.y<14&&hit.t<.76&&d<38
+ const commit=!guard&&behind>-3&&up(c).y>.8&&
+  (high&&a<.48&&hit.t<clamp((hit.p.y-3)/12,.15,.74)||dist<16&&eta<.14&&closing>14&&b.p.y<6&&a<.44)
+ if(c.ground){
+  c.jumpTarget=commit?hit.p.y:0
+  return {gas,steer,slide:!reverse&&a>1.06&&speed>15,boost,jump:commit&&!c.prev,nose:0}
+ }
+ const elevated=c.jumpTarget>5
+ const hold=elevated&&c.air<.19
+ const dodge=!guard&&!elevated&&eta<.09&&dist<10&&a<.6&&c.air>.065
+ const lift=elevated&&c.air>.23&&(c.jumpTarget>8.5&&!!danger||b.p.y>10)
+ const jump=hold||!c.prev&&c.jumps===1&&(dodge||lift)
+ const pitch=clamp((f.y-(elevated&&c.air<.5?.4:0))*3+c.omega.x*.42,-1,1)
+ return {gas:1,steer:jump&&!dodge?0:clamp(angle*1.4+c.omega.y*.45,-1,1),nose:jump?dodge?1:0:pitch,jump,boost:boost&&(!elevated||f.y>.18)}
+}
+
 export class Match{
  constructor(opts={},event=()=>{}){
  this.o={mode:'duel',...opts};this.event=event;this.clock=opts.free||!+opts.minutes?Infinity:+opts.minutes*60
@@ -158,6 +316,7 @@ export class Match{
  let slots=[0,0]
  for(let c of this.cars){
  let i=slots[c.team]++,s=c.team?-1:1
+ c.kickAim=i?-4.65*s:0;c.jumpTarget=0
  c.p.set(i?64*s:0,floorHeight,s*(i?80:112));c.q.setFromAxisAngle(Y,c.team?Math.PI:0);c.v.setScalar(0)
  Object.assign(c,{fuel:this.o.free||this.o.unlimited?100:100/3,extra:0,omega:new V(),pitchLock:0,hand:0,boostTicks:0,recover:0,hold:0,held:false,ground:true,lock:0,flip:0,jumps:0,think:0,input:{},boost:false,slide:false,air:0,prev:false,travel:0,hit:0,steer:0})
  }
@@ -165,6 +324,7 @@ export class Match{
  // The diagonal spawn is closest. Commit one bot per side until first touch.
  this.kickoff=[0,1].map(team=>this.cars.filter(c=>!c.id&&c.team===team)
   .sort((a,b)=>a.p.lengthSq()-b.p.lengthSq())[0])
+ this.chasers=[]
  this.kickoffEnd=this.time+3.5
  this.last=this.before=null;this.won=false;this.phase=this.o.free?'live':'kick';this.wait=3;this.pads.forEach(p=>p.t=0)
  }
@@ -173,11 +333,13 @@ export class Match{
  if(!this.last&&this.time<this.kickoffEnd&&hypot(b.p.x,b.p.z)<.1&&b.v.lengthSq()<.1){
   if(this.kickoff[c.team]!==c)return {}
   const f=forward(c),dir=flat(b.p).sub(flat(c.p))
+  dir.x+=c.kickAim
   const angle=Math.atan2(f.x*dir.z-f.z*dir.x,f.dot(dir))
-  return {gas:1,steer:clamp(angle*3,-1,1),boost:true}
+  return {gas:1,steer:clamp(angle*3,-1,1),boost:true,jump:c.p.lengthSq()<81,nose:0}
  }
  if((c.think-=dt)>0)return c.input
  c.think=[.25,.105,.045][k]
+ if(k===2)return c.input=hardBot(this,c)
  const distance=flat(b.p).distanceTo(flat(c.p)),lead=Math.min(distance/57,[.2,.57,1.1][k])
  let aim=b.p.clone().addScaledVector(b.v,lead)
  aim.x=clamp(aim.x,-121,121);aim.z=clamp(aim.z,-152,152)
@@ -351,6 +513,17 @@ export class Match{
  step(inputs=[]){
  if(this.phase==='end')return
  if(this.phase!=='live'){
+ if(this.phase==='goal'&&this.wait>2.9){
+  for(const c of this.cars){
+   c.v.y-=GRAV*dt;c.p.addScaledVector(c.v,dt)
+   c.q.multiply(new Q().setFromAxisAngle(c.tumble,dt*5)).normalize()
+   const [clear,n]=boundary(c.p,1.5)
+   if(clear<1.5){
+    c.p.addScaledVector(n,1.5-clear)
+    c.v.addScaledVector(n,-1.55*Math.min(0,c.v.dot(n)))
+   }
+  }
+ }
  if((this.wait-=dt)<=0){
  if(this.phase==='kick')this.phase='live'
  else if(this.won)this.phase='end'
@@ -383,25 +556,7 @@ export class Match{
   b.p.addScaledVector(normal,R-distance+.001)
   this.touch(c,normal)
  }
- let [d,n]=boundary(b.p,R)
- if(d<R){
- b.p.addScaledVector(n,R-d)
- let vn=b.v.dot(n)
- if(vn<0){
- if(vn<-5)this.event('bounce',b,-vn)
- // Contact-point slip gives backspin and topspin different rebounds.
- const normalImpulse=-vn*(vn<-.8?1.6:1)
- const slip=b.v.clone().addScaledVector(n,-vn).addScaledVector(b.spin.clone().cross(n),-R)
- const drag=slip.multiplyScalar(-1/3.5).clampLength(0,.35*normalImpulse)
- b.v.addScaledVector(n,normalImpulse).add(drag)
- b.spin.addScaledVector(n.clone().cross(drag),-2.5/R)
- }
- }
- if(b.p.y<=R+.001&&abs(b.v.y)<.3){
-  let scale=Math.max(0,1-.98*dt/(b.v.length()||1))
-  b.v.multiplyScalar(scale);b.spin.multiplyScalar(scale)
- }
- b.v.clampLength(0,187.5);b.spin.clampLength(0,6);b.q.premultiply(new Q().setFromAxisAngle(b.spin.clone().normalize(),b.spin.length()*dt))
+ rebound(b,dt,this);b.q.premultiply(new Q().setFromAxisAngle(b.spin.clone().normalize(),b.spin.length()*dt))
  if(abs(b.p.z)>L+R&&abs(b.p.x)<G&&b.p.y<BAR){
  let team=b.p.z<0?0:1,c=this.last
  this.score[team]++;this.scorer=c?.team===team?c.name:team?'ORANGE':'BLUE'
@@ -410,6 +565,15 @@ export class Match{
  if(this.before?.team===team){this.before.stats[1]++;this.before.stats[4]+=50}
  }
  this.won=!this.o.free&&(this.ot||+this.o.limit>0&&this.score[team]>=+this.o.limit||!this.clock&&this.score[0]!==this.score[1])
+ for(const [i,car] of this.cars.entries()){
+  const away=car.p.clone().sub(b.p),distance=away.length()
+  away.y=0
+  if(away.lengthSq()<.01)away.z=-sign(b.p.z)
+  car.v.copy(away.normalize()).multiplyScalar(32+44*Math.exp(-distance/65))
+  car.v.y=21+14*Math.exp(-distance/85)
+  car.tumble=new V(i%2?1:-1,.35,.7*sign(b.p.z)).normalize()
+  car.ground=car.boost=car.slide=false
+ }
  this.phase='goal';this.wait=4;this.event('goal',b)
  }else if(!this.clock&&b.p.y<=R+.001){
  if(this.score[0]!==this.score[1])this.phase='end'

@@ -121,7 +121,7 @@ export function updatePreview(look,team,colorOnly=false){
 
 export function build(m,o,looks){
  if(scene){scene.traverse(a=>{a.geometry?.dispose();if(a.material){a.material.map?.dispose();a.material.dispose()}a.shadow?.dispose()});scene.environment?.dispose()}
- scene=new T.Scene();config=o;game=m;particles=[];shadows=[];orbit=0
+ scene=new T.Scene();blast=null;config=o;game=m;particles=[];shadows=[];orbit=0
  renderer.shadowMap.enabled=!!o.shadows;renderer.shadowMap.type=T.PCFShadowMap
  stadium(scene,o);grass=scene.getObjectByName('Grass');initTracks();buildOverlay(m)
  if(o.reflections){
@@ -252,16 +252,58 @@ function animatePads(m,t){
 }
 let shake=0
 const bits=new T.BoxGeometry(.12,.12,.27)
+let blast
+function explode(p){
+ const tint=teams[p.z<0?0:1],count=64*(config.particles+1)
+ const light=color=>new T.MeshBasicMaterial({color,transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide})
+ const core=mesh(scene,new T.SphereGeometry(1,24,16),light(0xfff4db))
+ const wave=mesh(scene,new T.RingGeometry(.955,1,72),light(tint))
+ const sparks=new T.InstancedMesh(bits,light(0xffffff),count)
+ sparks.frustumCulled=false;scene.add(sparks)
+ const velocities=[]
+ for(let i=0;i<count;i++){
+  const v=new V().randomDirection()
+  v.z=-Math.sign(p.z)*Math.abs(v.z)
+  v.y=Math.abs(v.y)*.84
+  velocities.push(v.multiplyScalar(14+Math.random()*49))
+  sparks.setColorAt(i,new T.Color(i%5?tint:0xfff5dd))
+ }
+ for(const a of [core,wave,sparks])a.position.copy(p)
+ blast={core,wave,sparks,velocities,dummy:new T.Object3D()}
+}
+function animateBlast(m){
+ if(!blast)return
+ const {core,wave,sparks,velocities,dummy}=blast,t=4-m.wait
+ if(m.phase!=='goal'||t>=1.1){
+  scene.remove(core,wave,sparks)
+  core.geometry.dispose();wave.geometry.dispose();sparks.dispose()
+  for(const a of [core,wave,sparks])a.material.dispose()
+  blast=null;return
+ }
+ core.scale.setScalar(2.9+10*(1-Math.exp(-6*t)))
+ core.material.opacity=.88*Math.max(0,1-t*2.4)**2
+ wave.position.z=Math.sign(m.ball.p.z)*(159-20*t)
+ wave.scale.setScalar(3+42*t);wave.material.opacity=Math.max(0,1-t*1.35)
+ sparks.material.opacity=1-t/1.1
+ for(const [i,v] of velocities.entries()){
+  dummy.position.copy(v).multiplyScalar(t*(1-.29*t))
+  dummy.position.y-=10*t*t
+  dummy.quaternion.setFromUnitVectors(axisZ,dirScratch.copy(v).normalize())
+  dummy.scale.set(1.6,1.6,3+v.length()*.13);dummy.updateMatrix()
+  sparks.setMatrixAt(i,dummy.matrix)
+ }
+ sparks.instanceMatrix.needsUpdate=true
+}
+const axisZ=new V(0,0,1),dirScratch=new V()
 export function burst(type,c){
- if(type==='hit'||type==='goal')shake=type==='goal'?.85:.26
- if(!['hit','goal','jet'].includes(type))return
- let goal=type==='goal'
- for(let i=0;i<(goal?75:type==='jet'?1:4)*(1+config.particles);i++){
- let o=mesh(scene,bits,type==='jet'?cars[game.cars.indexOf(c)].jets[0].material:goal?teams[i%2]:0xffcb45)
- o.position.copy(c.p);o.v=new V(Math.random()-.5,Math.random(),Math.random()-.5).multiplyScalar(goal?22:5)
- if(goal)o.v.z=-Math.sign(c.p.z)*Math.random()*22
+ if(type==='goal'){shake=.85;explode(c.p);return}
+ if(type==='hit')shake=.26
+ if(type!=='hit'&&type!=='jet')return
+ for(let i=0;i<(type==='jet'?1:4)*(1+config.particles);i++){
+ let o=mesh(scene,bits,type==='jet'?cars[game.cars.indexOf(c)].jets[0].material:0xffcb45)
+ o.position.copy(c.p);o.v=new V(Math.random()-.5,Math.random(),Math.random()-.5).multiplyScalar(5)
  if(type==='jet'){o.position.addScaledVector(forward(c),-2);o.v.addScaledVector(forward(c),-6)}
- o.life=goal?1.65:.34;particles.push(o)
+ o.life=.34;particles.push(o)
  }
 }
 function project(p,cam,w,h){
@@ -271,7 +313,9 @@ export function draw(delta,preview,inputs,replay,garage=false){
  const o=config,m=game,t=performance.now()/1000,W=hud.width,H=hud.height
  ctx.clearRect(0,0,W,H)
  let b=replay?.at(-1)||m.ball
- if(sphereLines)sphereLines.position.copy(b.p)
+ animateBlast(m)
+ ball.visible=ring.visible=m.phase!=='goal'||!!replay
+ if(sphereLines){sphereLines.visible=ball.visible;sphereLines.position.copy(b.p)}
  ball.position.copy(b.p);ball.quaternion.copy(b.q);ring.position.set(b.p.x,.04,b.p.z)
  for(let j=0;j<2;j++){
  scorePulse[j]=m.score[j]!==lastScore[j]?1:Math.max(0,scorePulse[j]-delta*2.4)
@@ -289,7 +333,7 @@ export function draw(delta,preview,inputs,replay,garage=false){
  for(let j of a.jets){j.visible=garage||c.boost;j.scale.y=garage?1+.18*Math.sin(t*12):.7+Math.random()*1.8}
  if(c.boost&&!replay&&delta)burst('jet',c)
  })
- shadows.forEach((a,i)=>{let p=(cars[i]||ball).position;a.visible=!!o.shadows;a.position.set(p.x,.021,p.z);a.scale.setScalar(i===cars.length?1:1.56);a.material.opacity=.35/(1+p.y*.24)})
+ shadows.forEach((a,i)=>{let p=(cars[i]||ball).position;a.visible=!!o.shadows&&(i<cars.length||ball.visible);a.position.set(p.x,.021,p.z);a.scale.setScalar(i===cars.length?1:1.56);a.material.opacity=.35/(1+p.y*.24)})
  animatePads(m,t)
  if(grass)grass.material.uniforms.time.value=t
  particles=particles.filter(a=>{a.position.addScaledVector(a.v,delta);a.rotation.x+=delta*8;a.v.y-=delta*17;if((a.life-=delta)<=0){scene.remove(a);return false}return true})
@@ -305,6 +349,10 @@ export function draw(delta,preview,inputs,replay,garage=false){
  let angle=orbit+(garage?2.21:.84+Math.sin(t*.19)*.24)
  cam.position.set(Math.sin(angle)*8.5,2.58,-Math.cos(angle)*8.5).add(c.p)
  cam.lookAt(c.p.clone().add(new V(0,.16,0)));cam.setViewOffset(w,h,-w*.193,0,w,h)
+ }else if(m.phase==='goal'&&!replay){
+ const sign=Math.sign(b.p.z),age=4-m.wait
+ cam.position.set(b.p.x*.35+12,12+10*age,sign*(130-27*age))
+ cam.lookAt(b.p.x*.7,6,sign*153);cam.ready=false
  }else if(replay){
  cam.position.set(32,20,Math.sign(m.ball.p.z)*120);cam.lookAt(b.p);cam.ready=false
  }else{
