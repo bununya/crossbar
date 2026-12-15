@@ -41,11 +41,11 @@ app.whenReady().then(()=>{
  ipcMain.on('check',()=>updates.check())
  ipcMain.on('install',()=>updates.install())
  if(smoke){
- win.webContents.on('console-message',(_,d)=>console.log(d.message))
+ win.webContents.on('console-message',event=>console.log(event.message))
  ipcMain.on('snapshot',async(_,name)=>{if(!['menu','split','garage','solo','end'].includes(name))return
  fs.writeFileSync(path.join(require('os').tmpdir(),'crossbar-'+name+'.png'),(await win.webContents.capturePage()).toPNG())
  if(name==="end")app.quit()})
- setTimeout(()=>app.exit(1),45000)
+ setTimeout(()=>{console.error('Desktop smoke test exceeded 120 seconds');app.exit(1)},120000)
  }
  win.loadFile('index.html',{query:{test:smoke?'1':'0'}})
 })

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "electron .",
+    "test:smoke": "electron . --smoke",
     "test": "node --test tests.mjs",
     "dist:win": "electron-builder --win nsis --x64 --publish never"
   },

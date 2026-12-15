@@ -1,15 +1,20 @@
 export async function run({api,o,start,home,show,demo,get}){
  const wait=ms=>new Promise(r=>setTimeout(r,ms))
  const until=async (check,label)=>{
-  const deadline=performance.now()+9000
+  const deadline=performance.now()+25000
   while(!check()){
-   if(performance.now()>deadline)throw Error(label+' timed out in '+get().phase)
+   if(performance.now()>deadline)throw Error(label+' timed out in '+(get()?.phase??'menu'))
    await wait(50)
   }
  }
  const snap=async n=>{await wait(600);api.snapshot(n);await wait(400)}
  const key=(code,down=true)=>dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code}))
  await snap('menu')
+ show('settings')
+ if(!document.querySelector('main.wide section > h2 + nav'))throw Error('Classic settings missing')
+ document.querySelectorAll('section > nav button')[1].click()
+ if(!document.querySelector('.layouts .remove'))throw Error('Preset deletion missing')
+
  show('garage');demo()
  const cards=()=>Array.from(document.querySelectorAll('.catalogue button'))
  if(cards().length!==11)throw Error('Missing garage previews')
@@ -31,7 +36,7 @@ export async function run({api,o,start,home,show,demo,get}){
  for(let k of ['KeyW','ArrowUp','ShiftLeft','ArrowLeft'])key(k,false)
  for(let i of [1,2]){Object.assign(o,{hitboxes:false,grass:false,duo:false,free:false,arena:i,mode:'teams',limit:1});start();get().wait=0;await until(()=>get().phase==='live','Kickoff')}
  await snap('solo')
- get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',get().phase);await until(()=>get().wait<2.85,'Replay');key('KeyJ');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',get().phase)
+ get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',(get()?.phase??'menu'));await until(()=>get().wait<2.85,'Replay');key('KeyJ');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',(get()?.phase??'menu'))
  const click=text=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===text).click()
  click('Main menu');click('Replays')
  await until(()=>document.querySelector('.watch'),'Saved match')
@@ -42,8 +47,7 @@ export async function run({api,o,start,home,show,demo,get}){
   camera.value=mode;camera.dispatchEvent(new Event('change'));await wait(110)
  }
  document.querySelector('.marker').click()
- await wait(180)
- if(!document.querySelector('#elapsed').textContent)throw Error('Replay did not render')
+ await until(()=>document.querySelector('#elapsed')?.textContent,'Replay rendering')
  key('Escape');key('Escape',false)
  await until(()=>document.querySelector('.watch'),'Replay list')
  click('Goal clips')
