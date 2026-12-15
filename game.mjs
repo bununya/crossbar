@@ -1,4 +1,4 @@
-import {Recording,rate,stamp,goalClip} from './replays.mjs'
+import {Recording,numberClips,goalClip} from './replays.mjs'
 import {viewer} from './viewer.mjs'
 import {Match,dt} from './physics.mjs'
 import {catalogue,updatePreview,build,draw,rotate,burst} from './view.mjs'
@@ -15,6 +15,11 @@ if(!data.controls){
   if(JSON.stringify(layout)!==JSON.stringify(defaults[i]))data.controls.push({name:'Player '+(i+1)+' original',layout:structuredClone(layout)})
  })
 }
+if(!data.presetVersion){
+ data.controls.slice(0,3).forEach((slot,i)=>slot.builtin=i)
+ data.presetVersion=1
+}
+let deletingPreset=null
 data.o.record??=true
 let {o,players,looks,slots}=data,screen='home',player=0,tab=0,game,preview,capture,update='',actions=[],history=[],acc=0,tick=0,paused=false,dirty=false
 let save=()=>{if(!test)localStorage.crossbar1=JSON.stringify(data)}
@@ -30,7 +35,7 @@ const bool=(t,k,obj=o)=>select(t,obj,k,[[true,'On'],[false,'Off']])
 function slider(t,obj,key,min,max,step=1){
  return '<label>'+t+'<span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+obj[key]+'" data-id="'+action(e=>{e.nextSibling.textContent=obj[key]=+e.value;save()})+'"><output>'+obj[key]+'</output></span></label>'
 }
-function show(s){clearJumps();screen=s;capture=null;keys.clear();render()}
+function show(s){deletingPreset=null;clearJumps();screen=s;capture=null;keys.clear();render()}
 function display(){api.display(o.display,o.res,o.sync)}
 function demo(){
  preview=new Match({...o,free:true,duo:false})
@@ -57,7 +62,7 @@ async function library(){
  watch=null;game=null;lastMatch=null;paused=false;confirmDelete=null
  entries=null;show('replays');demo()
  await pending
- try{entries=await api.listReplays()}catch{entries=[];toast('Could not read replays')}
+ try{entries=await api.listReplays();data.clipNumbers=numberClips(entries,data.clipNumbers);save()}catch{entries=[];toast('Could not read replays')}
  if(screen==='replays')render()
 }
 async function watchMatch(record){
@@ -77,15 +82,12 @@ function replayList(){
  const rows=entries.filter(r=>r.kind===clipTab)
  if(!rows.length)return tabs+'<p>'+(clipTab==='goal'?'Score a goal to save a highlight.':'Finish a match to watch it here.')+'</p>'
  return tabs+'<div class="matches">'+rows.map(r=>{
-  const when=new Date(r.date).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-  const date=when+' · '+stamp((r.frames-1)/rate)+(r.partial?' · Partial':'')
-  const type=r.kind==='goal'?'Goal '+r.number+' · '+r.scorer:r.mode==='duel'?'1v1':'2v2'
-  const title=r.name||type+' · '+(arenas[r.arena]||'Arena')
+  const title=r.name||r.title
   const rename=()=>askName('Rename clip',title,async name=>{
    try{await api.renameReplay(r.id,name);r.name=name;if(screen==='replays')render(true)}
    catch{toast('Could not rename clip')}
   })
-  return '<div class="match">'+btn('<span>'+escapeText(title)+'<time>'+date+'</time></span><strong><span>'+r.score[0]+'</span> – <em>'+r.score[1]+'</em></strong>',()=>watchMatch(r.id),'watch')+
+  return '<div class="match">'+btn('<span>'+escapeText(title)+'</span>',()=>watchMatch(r.id),'watch')+
    (confirmDelete===r.id?btn('Delete?',async()=>{try{await api.removeReplay(r.id);entries=entries.filter(v=>v.id!==r.id);confirmDelete=null;if(screen==='replays')render(true)}catch{toast('Could not delete replay')}},'danger')+btn('Cancel',()=>{confirmDelete=null;render(true)}):btn('Rename',rename)+btn('Delete',()=>{confirmDelete=r.id;render(true)}))+'</div>'
  }).join('')+'</div>'
 }
@@ -119,7 +121,7 @@ function updateLabel(){
 function updates(){
  return '<button data-update class="'+(update==='ready'?'hot':'')+'" data-id="'+action(()=>update==='ready'?api.install():check())+'">'+updateLabel()+'</button>'
 }
-function switchPlayer(){return '<nav>'+[0,1].map(i=>btn('Player '+(i+1)+(screen==='settings'&&o.duo?' · '+(o.split===0?['Left','Right']:['Top','Bottom'])[i]:''),()=>{capture=null;player=i;render();if(screen==='garage')updatePreview(looks[player],player)},player===i?'on':'')).join('')+'</nav>'}
+function switchPlayer(){return '<nav>'+[0,1].map(i=>btn('Player '+(i+1)+(screen==='settings'&&o.duo?' · '+(o.split===0?['Left','Right']:['Top','Bottom'])[i]:''),()=>{capture=null;deletingPreset=null;player=i;render();if(screen==='garage')updatePreview(looks[player],player)},player===i?'on':'')).join('')+'</nav>'}
 function setup(){
  let s=select('Local players',o,'duo',[[false,'Solo'],[true,'Split screen']],()=>{if(!o.duo&&o.mode==='coop')o.mode='duel'})
  if(!o.free)s+=select('Teams',o,'mode',[['duel',o.duo?'1v1 • Versus':'1v1 • Bot'],['teams',o.duo?'2v2 • Rivals':'2v2 • Bots'],...(o.duo?[['coop','2v2 • Co-op']]:[])])
@@ -192,9 +194,17 @@ function controls(){
  const quick=()=>{[players[0],players[1]]=[players[1],players[0]];capture=null;clearJumps();save();render(true)}
  const active=layout=>JSON.stringify({...layout,pad:layout.pad===2?2:0})===JSON.stringify({...p,pad:p.pad===2?2:0})
  let s=switchPlayer()+'<div class="row">'+btn('Swap player controls',quick)+btn('Pad 1 → P'+(player+1)+' · WASD → P'+(2-player),pair)+btn('Save as preset',store)+'</div><div class="layouts">'
- s+=saved.map((slot,index)=>'<div>'+btn(escapeText(slot.name),()=>choose(slot.layout),active(slot.layout)?'on':'')+
-  btn('Rename',()=>askName('Rename preset',slot.name,name=>{slot.name=name;save();render(true)}),'rename')+
-  (index<3?'':btn('Update',()=>{slot.layout=structuredClone(p);save();toast('Preset updated');render(true)},'rename'))+'</div>').join('')+'</div>'
+ s+=saved.map(slot=>{
+  const remove=()=>{saved.splice(saved.indexOf(slot),1);deletingPreset=null;save();render(true)}
+  const edit=btn('Rename',()=>askName('Rename preset',slot.name,name=>{slot.name=name;save();render(true)}),'rename')+
+   (slot.builtin==null?btn('Update',()=>{slot.layout=structuredClone(p);save();toast('Preset updated');render(true)},'rename'):'')+
+   btn('Delete',()=>{capture=null;deletingPreset=slot;render(true)},'remove')
+  const confirm=btn('Cancel',()=>{deletingPreset=null;render(true)},'rename')+btn('Delete?',remove,'remove')
+  return '<div>'+btn(escapeText(slot.name),()=>{deletingPreset=null;choose(slot.layout)},active(slot.layout)?'on':'')+
+   '<div class="tools">'+(deletingPreset===slot?confirm:edit)+'</div></div>'
+ }).join('')+'</div>'
+ const missing=controlPresets().map((slot,builtin)=>({...slot,builtin})).filter(d=>!saved.some(s=>s.builtin===d.builtin))
+ if(missing.length)s+=btn('Restore defaults',()=>{saved.unshift(...missing);deletingPreset=null;save();render(true)},'restore')
  const choice={pad:p.pad}
  s+=select('Controller',choice,'pad',['Pad 1','Pad 2','Keyboard only'],()=>{capture=null;assignPad(players,player,choice.pad)})
  s+='<p id="test"></p><p>Click a binding, then press Shift + Esc to clear it.</p><table><tr><th>Action</th><th>Keyboard</th><th>Gamepad</th></tr>'
@@ -211,26 +221,28 @@ function graphics(){
  return s
 }
 function settings(){
- let s='<nav>'+tabs.map((t,i)=>btn(t,()=>{tab=i;capture=null;render()},tab===i?'on':'')).join('')+'</nav>'
+ let s='<header><h2>Settings</h2>'+btn('Back',back) +'<nav>'+tabs.map((t,i)=>btn(t,()=>{tab=i;deletingPreset=null;capture=null;render()},tab===i?'on':'')).join('')+'</nav></header><div class="options">'
  if(tab===0)s+=select('Split screen',o,'split',['Vertical','Horizontal'])+bool('Unlimited boost • next match','unlimited')+bool('Save match replays','record')+bool('Automatic updates','updates')+updates()
  if(tab===1)s+=controls()
- if(tab===2)s+=slider('Distance',o,'distance',4,13,.5)+slider('Height',o,'height',1,7,.25)+slider('Aim height',o,'angle',-8,18)+slider('Field of view',o,'fov',48,100)+slider('Stiffness',o,'stiffness',3,30)+slider('Shake %',o,'shake',0,100)+bool('Invert vertical look','invert')
+ if(tab===2)s+=slider('Distance',o,'distance',4,13,.5)+slider('Height',o,'height',1,7,.05)+slider('Aim height',o,'angle',-8,18)+slider('Field of view',o,'fov',48,100)+slider('Stiffness',o,'stiffness',3,30)+slider('Shake %',o,'shake',0,100)+bool('Invert vertical look','invert')
  if(tab===3){s+=graphics();dirty=true}
  if(tab===4)for(let k of ['master','engines','effects','crowd','ui'])s+=slider(k==='ui'?'Interface':k[0].toUpperCase()+k.slice(1),o,k,0,100)
- return s
+ return s+'</div>'
 }
 function render(keep=false){
  let scroll=keep?$('section')?.scrollTop:0,idx=keep?document.activeElement?.dataset.id:null
- actions=[];main.className=['settings','pause','end','replays'].includes(screen)?'wide':screen
+ actions=[];main.className=screen==='settings'?'wide settings':['pause','end','replays'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s=''
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.1<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.2<br>'+updates()+'</footer>'
+ else if(screen==='settings')s=settings()
  else if(screen==='replays')s='<h2>Replays</h2>'+replayList()+btn('Back',home)
  else if(screen==='end'){
  s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+(lastMatch?btn('Watch replay',()=>watchMatch(lastMatch)):'')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)
- else s+='<h2>'+(screen==='play'?(o.free?'Free play':'Match setup'):screen)+'</h2>'+({play:setup,garage,settings})[screen]()+btn('Back',back)
+ else s+='<h2>'+(screen==='play'?(o.free?'Free play':'Match setup'):screen)+'</h2>'+({play:setup,garage})[screen]()+btn('Back',back)
  main.innerHTML='<section>'+s+'</section>'
+ main.querySelectorAll('.settings input[type=range]').forEach(fillRange)
  if(idx!=null)$('[data-id="'+idx+'"]')?.focus({preventScroll:true})
  $('section').scrollTop=scroll||0
 }
@@ -240,8 +252,16 @@ function colorChange(el){
  looks[player][k]=el.value
  updatePreview(looks[player],player,true)
 }
-main.oninput=e=>{if(e.target.dataset.color)colorChange(e.target)}
+function fillRange(el){
+ el.style.setProperty('--fill',100*(el.value-el.min)/(el.max-el.min)+'%')
+ el.nextSibling.textContent=el.value
+}
+main.oninput=e=>{
+ if(e.target.dataset.color)colorChange(e.target)
+ if(e.target.matches('.settings input[type=range]'))fillRange(e.target)
+}
 main.onchange=e=>{
+ if(e.target.matches('.settings input[type=range]'))fillRange(e.target)
  if(e.target.dataset.color){colorChange(e.target);save()}
  else actions[e.target.dataset.id]?.(e.target)
 }

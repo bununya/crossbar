@@ -610,3 +610,16 @@ test('goal and match clips can be renamed, reopened and deleted separately',asyn
   await reopened.remove(b);assert.deepEqual(await reopened.list(),[])
  }finally{await rm(folder,{recursive:true,force:true})}
 })
+
+import {numberClips} from './replays.mjs'
+test('clip numbers survive deletion and renaming and count separately by tab',()=>{
+ const rows=[{id:'b',kind:'goal'},{id:'a',kind:'goal'},{id:'m',kind:'match'}]
+ const state=numberClips(rows)
+ assert.deepEqual(rows.map(r=>r.title),['Clip 2','Clip 1','Clip 1'])
+ rows.splice(1,1)
+ rows[1].name='Final'
+ rows.unshift({id:'c',kind:'goal'})
+ const next=numberClips(rows,JSON.parse(JSON.stringify(state)))
+ assert.deepEqual(rows.map(r=>r.title),['Clip 3','Clip 2','Final'])
+ assert.equal(next.ids.a,undefined)
+})

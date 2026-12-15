@@ -102,3 +102,14 @@ export function goalClip(tape,index){
   score:[data[g.frame*w+1],data[g.frame*w+2]],goals:[{...g,frame:g.frame-first}]}
  return {meta:clip,frames:data.slice(first*w,(last+1)*w)}
 }
+
+// The library is newest first. Keep display numbers independent of file names and sort order.
+export function numberClips(rows,previous={}){
+ const counters={goal:0,match:0,...previous.counters},ids={}
+ for(const row of [...rows].reverse()){
+  const n=previous.ids?.[row.id]??++counters[row.kind]
+  ids[row.id]=n
+  row.title=row.name||'Clip '+n
+ }
+ return {counters,ids}
+}
