@@ -399,3 +399,58 @@ test('Hard teammates share a bounce forecast and cover an idle player',()=>{
  assert.deepEqual(m.ball.p,start);assert.deepEqual(m.ball.v,velocity)
  m.reset();assert.equal(m.chasers.length,0)
 })
+
+test('supersonic speed requires a fast entry and has a short exit grace period',()=>{
+ const m=new Match({free:true}),c=m.cars[0]
+ c.v.z=-67;m.step([{gas:1}]);assert.equal(c.supersonic,false)
+ c.v.z=-70;m.step([{gas:1}]);assert.equal(c.supersonic,true)
+ c.v.z=-67;run(m,10,[{gas:1}]);assert.equal(c.supersonic,true)
+ run(m,3,[{gas:1}]);assert.equal(c.supersonic,false)
+ c.v.z=-70;m.step([{gas:1}]);c.v.z=-60;m.step();assert.equal(c.supersonic,false)
+})
+function impact(speed=71,ally=false,offset=0){
+ const events=[],m=new Match({duo:true},t=>events.push(t))
+ const [a,b]=m.cars
+ m.phase='live';a.p.set(30,floorHeight,10);b.p.set(30+offset,floorHeight,5)
+ if(ally)b.team=a.team
+ a.v.z=-speed
+ run(m,2,[{gas:1}])
+ return {m,a,b,events}
+}
+test('opponent demolition removes collisions and respawns after three seconds with fresh boost',()=>{
+ const {m,a,b,events}=impact()
+ assert.equal(a.demo,0);assert.ok(b.demo>2.97)
+ assert.equal(events.filter(t=>t==='demo').length,1)
+ a.p.set(60,floorHeight,0);a.v.setScalar(0)
+ b.stats[0]=2
+ const old=b.p.clone()
+ m.ball.p.copy(old);m.ball.p.y=R
+ run(m,2,[{},{boost:true,gas:1,jump:true}])
+ assert.equal(b.p.distanceTo(old),0);assert.equal(m.last,null)
+ m.ball.p.set(-72,R,-119)
+ while(b.demo>dt+.00001)m.step()
+ assert.ok(b.demo>0)
+ m.step();assert.equal(b.demo,0);assert.equal(b.p.x,72);assert.equal(b.p.z,-119)
+ close(b.fuel,100/3);assert.equal(b.stats[0],2);assert.equal(b.jumps,0)
+ assert.equal(events.filter(t=>t==='respawn').length,1)
+})
+test('teammates, low-speed bumps and side swipes cannot demolish',()=>{
+ for(const {a,b,events} of [impact(71,true),impact(51),impact(71,false,2.66)]){
+  assert.equal(a.demo+b.demo,0);assert.equal(events.includes('demo'),false)
+ }
+})
+test('only a centered four-wheel aerial touch restores a spent dodge',()=>{
+ for(const [tilt,offset,expected] of [[Math.PI,0,true],[Math.PI,1.2,false],[0,0,false]]){
+  const events=[],m=new Match({free:true},t=>events.push(t)),c=m.cars[0]
+  c.p.set(0,15,0);c.ground=false;c.jumps=2;c.air=2
+  c.q.setFromAxisAngle(new V(0,0,1),tilt)
+  const place=()=>{m.ball.p.copy(center(c)).add(new V(offset,HALF.y+R-.025,0));m.ball.v.copy(c.v)}
+  place();m.step()
+  assert.equal(c.jumps===0,expected)
+  if(expected){
+   place();m.step([{jump:true}]);assert.equal(c.jumps,2)
+   assert.equal(events.filter(t=>t==='reset').length,1)
+   m.step();m.step([{jump:true,gas:1}]);assert.equal(c.flip,0)
+  }
+ }
+})

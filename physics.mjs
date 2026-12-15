@@ -220,8 +220,8 @@ function intercept(c,points){
 function hardBot(m,c){
  const b=m.ball,s=c.team?-1:1,f=forward(c),speed=f.dot(c.v)
  const {points}=forecast(m),hit=intercept(c,points)
- const mate=m.cars.find(a=>a.team===c.team&&a!==c)
- const foes=m.cars.filter(a=>a.team!==c.team)
+ const mate=m.cars.find(a=>a.team===c.team&&a!==c&&!a.demo)
+ const foes=m.cars.filter(a=>a.team!==c.team&&!a.demo)
  const danger=points.find(p=>s*p.z>L-6&&abs(p.x)<G+2&&p.y<BAR+1)
  const dist=hypot(c.p.x-b.p.x,c.p.z-b.p.z)
  const nearest=Math.min(...foes.map(a=>a.p.distanceTo(b.p)))
@@ -302,6 +302,48 @@ function hardBot(m,c){
  return {gas:1,steer:jump&&!dodge?0:clamp(angle*1.4+c.omega.y*.45,-1,1),nose:jump?dodge?1:0:pitch,jump,boost:boost&&(!elevated||f.y>.18)}
 }
 
+// Enter at high speed, with a short grace period for small steering corrections.
+const SUPER=2200/32
+function speedState(c){
+ const speed=c.v.length()
+ if(speed>=SUPER)c.fastTime=.1
+ else c.fastTime=speed<2100/32?0:Math.max(0,c.fastTime-dt)
+ c.supersonic=c.fastTime>1e-6
+}
+function canDemo(c,other,normal,side){
+ if(!c.supersonic||c.team===other.team)return false
+ const f=forward(c)
+ return f.dot(c.v)>65&&side*f.dot(normal)>.72&&side*c.v.dot(normal)>45
+}
+function spawn(c,x,z,fuel){
+ c.p.set(x,floorHeight,z);c.q.setFromAxisAngle(Y,c.team?Math.PI:0);c.v.setScalar(0)
+ Object.assign(c,{fuel,demo:0,fastTime:0,supersonic:false,resetContact:false,jumpTarget:0,
+  extra:0,omega:new V(),pitchLock:0,hand:0,boostTicks:0,recover:0,hold:0,held:false,
+  ground:true,lock:0,flip:0,jumps:0,think:0,input:{},boost:false,slide:false,air:0,prev:false,travel:0,hit:0,steer:0})
+}
+function respawn(m,c){
+ const s=c.team?-1:1
+ // Prefer the back corner with the most space around the ball and cars.
+ const space=x=>{
+  const pos=new V(x,floorHeight,s*119)
+  let gap=pos.distanceToSquared(m.ball.p)
+  for(const a of m.cars)if(a!==c&&!a.demo)gap=Math.min(gap,pos.distanceToSquared(a.p))
+  return gap
+ }
+ const x=space(72)>space(-72)?72:-72
+ spawn(c,x,s*119,m.o.unlimited?100:100/3)
+ m.event('respawn',c)
+}
+// Use the shared chassis wheelbase. Each tire must reach the ball within
+// suspension travel, and one continuous touch can only restore one dodge.
+function wheelContact(c,local){
+ if(c.ground||c.flip>0||local.y>=-HALF.y||c.p.y<R+1)return false
+ const farX=abs(local.x)+.98,farZ=abs(local.z)+1.17
+ // Use the surface at first contact even if a fast hit penetrates this tick.
+ const height=R+HALF.y-.69
+ return farX*farX+farZ*farZ+height*height<=(R+.48)**2
+}
+
 export class Match{
  constructor(opts={},event=()=>{}){
  this.o={mode:'duel',...opts};this.event=event;this.clock=opts.free||!+opts.minutes?Infinity:+opts.minutes*60
@@ -317,8 +359,7 @@ export class Match{
  for(let c of this.cars){
  let i=slots[c.team]++,s=c.team?-1:1
  c.kickAim=i?-4.65*s:0;c.jumpTarget=0
- c.p.set(i?64*s:0,floorHeight,s*(i?80:112));c.q.setFromAxisAngle(Y,c.team?Math.PI:0);c.v.setScalar(0)
- Object.assign(c,{fuel:this.o.free||this.o.unlimited?100:100/3,extra:0,omega:new V(),pitchLock:0,hand:0,boostTicks:0,recover:0,hold:0,held:false,ground:true,lock:0,flip:0,jumps:0,think:0,input:{},boost:false,slide:false,air:0,prev:false,travel:0,hit:0,steer:0})
+ spawn(c,i?64*s:0,s*(i?80:112),this.o.free||this.o.unlimited?100:100/3)
  }
  this.ball={p:new V(0,R,0),v:new V(),spin:new V(),q:new Q()}
  // The diagonal spawn is closest. Commit one bot per side until first touch.
@@ -344,7 +385,7 @@ export class Match{
  let aim=b.p.clone().addScaledVector(b.v,lead)
  aim.x=clamp(aim.x,-121,121);aim.z=clamp(aim.z,-152,152)
  let wrong=(c.p.z-b.p.z)*s<-.3
- let mate=this.cars.find(m=>m!==c&&m.team===c.team)
+ let mate=this.cars.find(m=>m!==c&&m.team===c.team&&!m.demo)
  let defend=mate&&(mate.p.distanceTo(b.p)+(mate.p.z*s<b.p.z*s-3?10:0)<distance+(c.p.z*s<b.p.z*s-3?10:0))
  // Read the projected goal crossing before choosing between a challenge and cover.
  const incoming=b.v.z*s,remaining=L-s*b.p.z
@@ -533,24 +574,55 @@ export class Match{
  }
  this.time+=dt;this.clock=Math.max(0,this.clock-dt)
  this.pads.forEach(p=>p.t=Math.max(0,p.t-dt))
- for(let c of this.cars)this.drive(c,c.id?inputs[c.id-1]||{}:this.bot(c))
+ for(const c of this.cars){
+  if(c.demo>0){
+   c.demo=Math.max(0,c.demo-dt)
+   if(c.demo<1e-6)respawn(this,c)
+   continue
+  }
+  this.drive(c,c.id?inputs[c.id-1]||{}:this.bot(c))
+  speedState(c)
+ }
  for(let [i,c] of this.cars.entries())for(let a of this.cars.slice(i+1)){
+ if(c.demo||a.demo)continue
  const hit=overlap(c,a)
  if(!hit)continue
  const n=hit.normal
+ const closing=c.v.clone().sub(a.v).dot(n)
+ if(!this.o.free&&closing>6){
+  const demoA=canDemo(c,a,n,1),demoC=canDemo(a,c,n,-1)
+  if(demoA||demoC){
+   for(const victim of [c,a]){
+    if(!(victim===a?demoA:demoC))continue
+    victim.demo=3;victim.v.setScalar(0)
+    victim.boost=victim.slide=victim.supersonic=false
+    this.chasers[victim.team]=null
+    this.event('demo',victim)
+   }
+   continue
+  }
+ }
  a.p.addScaledVector(n,hit.depth/2);c.p.addScaledVector(n,-hit.depth/2)
- let v=c.v.clone().sub(a.v).dot(n)
- if(v>0){a.v.addScaledVector(n,v*.88);c.v.addScaledVector(n,-v*.88);if(v>5)this.event('crash',c)}
+ if(closing>0){
+  a.v.addScaledVector(n,closing*.88);c.v.addScaledVector(n,-closing*.88)
+  if(closing>5)this.event('crash',c)
+ }
  }
  const b=this.ball
  // Nearest point on an oriented chassis. At max relative speed a step is shorter than R.
  b.v.y-=GRAV*dt;b.v.multiplyScalar(.97**dt);b.p.addScaledVector(b.v,dt)
  for(let c of this.cars){
-  if(c.p.distanceToSquared(b.p)>42)continue
+  if(c.demo)continue
+  if(c.p.distanceToSquared(b.p)>42){c.resetContact=false;continue}
   const local=b.p.clone().sub(center(c)).applyQuaternion(c.q.clone().invert())
   const nearest=local.clone().clamp(HALF.clone().negate(),HALF)
-  const normal=local.sub(nearest),distance=normal.length()
+  const normal=local.clone().sub(nearest),distance=normal.length()
+  if(distance>R+.15)c.resetContact=false
   if(distance>=R)continue
+  if(!c.resetContact&&wheelContact(c,local)){
+   c.resetContact=true;c.jumps=0;c.held=false;c.hold=0;c.pitchLock=0
+   this.event('reset',c)
+  }
   if(distance<1e-6)normal.copy(Y)
   normal.normalize().applyQuaternion(c.q)
   b.p.addScaledVector(normal,R-distance+.001)
