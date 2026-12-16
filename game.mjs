@@ -234,7 +234,7 @@ function render(keep=false){
  actions=[];main.className=['settings','pause','end','replays'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s=''
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.3<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.4<br>'+updates()+'</footer>'
  else if(screen==='replays')s='<h2>Replays</h2>'+replayList()+btn('Back',home)
  else if(screen==='end'){
  s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+(lastMatch?btn('Watch replay',()=>watchMatch(lastMatch)):'')+btn('Main menu',home)

@@ -359,11 +359,14 @@ export class Match{
  this.reset()
  }
  reset(){
+ const swap=!this.o.free&&this.o.mode!=='duel'&&(this.score[0]+this.score[1])%2
  let slots=[0,0]
  for(let c of this.cars){
- let i=slots[c.team]++,s=c.team?-1:1
+ const slot=slots[c.team]++,i=swap?1-slot:slot,s=c.team?-1:1
+ c.notice=null
  c.kickAim=i?-4.65*s:0;c.jumpTarget=0
  spawn(c,i?64*s:0,s*(i?80:112),this.o.free||this.o.unlimited?100:100/3)
+ if(i&&c.id&&!this.o.free)c.q.setFromAxisAngle(Y,Math.atan2(c.p.x,c.p.z))
  }
  this.ball={p:new V(0,R,0),v:new V(),spin:new V(),q:new Q()}
  // The diagonal spawn is closest. Commit one bot per side until first touch.
@@ -526,6 +529,12 @@ export class Match{
  pad.t=pad.big?10:4;c.fuel=pad.big?100:Math.min(100,c.fuel+12);this.event('pad',c)
  }
  }
+ notify(c,text,priority=1){
+  if(!c.id||this.o.free)return
+  if(c.notice&&this.time-c.notice.time<.95&&priority<c.notice.priority)return
+  if(c.notice?.text===text&&this.time-c.notice.time<.65)return
+  c.notice={text,time:this.time,priority}
+ }
  touch(c,n){
  let b=this.ball,s=c.team?-1:1
  let save=b.p.z*s>96&&b.v.z*s>4&&abs(b.p.x+b.v.x*(L*s-b.p.z)/b.v.z)<G
@@ -564,8 +573,8 @@ export class Match{
  b.v.clampLength(0,187.5);b.spin.clampLength(0,6);c.v.clampLength(0,71.875)
  const kick=transfer.length()
  if(c.hit<=0&&kick>1){
- if(save&&b.v.z*s<0){c.stats[2]++;c.stats[4]+=50}
- if(b.v.z*s<-6&&abs(b.p.x+b.v.x*(-L*s-b.p.z)/b.v.z)<G){c.stats[3]++;c.stats[4]+=10}
+ if(save&&b.v.z*s<0){c.stats[2]++;c.stats[4]+=50;this.notify(c,'SAVE  +50',3)}
+ if(b.v.z*s<-6&&abs(b.p.x+b.v.x*(-L*s-b.p.z)/b.v.z)<G){c.stats[3]++;c.stats[4]+=10;this.notify(c,'SHOT ON GOAL  +10',2)}
  if(this.last!==c){this.before=this.last;this.last=c}
  c.hit=.2;this.event('hit',c,kick)
  }
@@ -616,6 +625,7 @@ export class Match{
     victim.demo=3;victim.v.setScalar(0)
     victim.boost=victim.slide=victim.supersonic=false
     this.chasers[victim.team]=null
+    this.notify(victim===c?a:c,'DEMOLITION')
     this.event('demo',victim)
    }
    continue
@@ -650,10 +660,11 @@ export class Match{
  rebound(b,dt,this);b.q.premultiply(new Q().setFromAxisAngle(b.spin.clone().normalize(),b.spin.length()*dt))
  if(abs(b.p.z)>L+R&&abs(b.p.x)<G&&b.p.y<BAR){
  let team=b.p.z<0?0:1,c=this.last
+ this.scoringTeam=team;this.assist=null
  this.score[team]++;this.scorer=c?.team===team?c.name:team?'ORANGE':'BLUE'
  if(c?.team===team){
  c.stats[0]++;c.stats[4]+=100
- if(this.before?.team===team){this.before.stats[1]++;this.before.stats[4]+=50}
+ if(this.before?.team===team){this.assist=this.before;this.before.stats[1]++;this.before.stats[4]+=50}
  }
  this.won=!this.o.free&&(this.ot||+this.o.limit>0&&this.score[team]>=+this.o.limit||!this.clock&&this.score[0]!==this.score[1])
  for(const [i,car] of this.cars.entries()){

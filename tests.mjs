@@ -623,3 +623,63 @@ test('clip numbers survive deletion and renaming and count separately by tab',()
  assert.deepEqual(rows.map(r=>r.title),['Clip 3','Clip 2','Final'])
  assert.equal(next.ids.a,undefined)
 })
+
+import {arrowPosition,ballTrail,demolitionFX} from './effects.mjs'
+import {PerspectiveCamera} from './three.module.js'
+test('consecutive goals swap both pairs of teammates without changing player identity or duel slots',()=>{
+ for(const opts of [{mode:'teams'},{mode:'teams',duo:true},{mode:'coop',duo:true},{mode:'duel',duo:true}]){
+  const m=new Match(opts),initial=m.cars.map(c=>c.p.clone()),roster=[...m.cars]
+  for(let round=1;round<=3;round++){
+   m.phase='live';m.ball.p.set(0,R,round===2?164:-164);m.step()
+   assert.equal(m.phase,'goal');m.wait=0;m.step()
+   assert.equal(m.phase,'kick')
+   m.cars.forEach((c,i)=>{
+    assert.equal(c,roster[i])
+    const mate=roster.findIndex(a=>a.team===c.team&&a!==c)
+    assert.deepEqual(c.p,initial[round%2&&mate>=0?mate:i])
+    if(c.id)assert.ok(forward(c).dot(c.p.clone().normalize())<-.99)
+   })
+  }
+ }
+})
+test('ball arrow follows each camera, including rear quadrants and directly below',()=>{
+ const cam=new PerspectiveCamera(70,2,.1,500)
+ const arrow=p=>arrowPosition(p,cam,800,400,1)
+ assert.equal(arrow(new V(0,0,-20)),null)
+ assert.ok(arrow(new V(-10,0,10))[0]<400)
+ assert.ok(arrow(new V(10,0,10))[0]>400)
+ assert.ok(arrow(new V(0,-20,-1))[1]>200)
+ assert.ok(arrow(new V(0,20,-1))[1]<200)
+ assert.equal(arrow(new V(0,0,20))[2],Math.PI/2)
+ cam.rotateY(Math.PI);cam.updateMatrixWorld()
+ assert.equal(arrow(new V(0,0,20)),null)
+})
+test('ball streak builds at speed, clears at low speed and never spans a replay cut',()=>{
+ const scene=new Scene(),trail=ballTrail(scene),obj=scene.children[0],b={p:new V(),v:new V(0,80,0)}
+ trail(b,0,false);b.p.y+=9;trail(b,0,false);assert.ok(obj.visible)
+ assert.ok(obj.geometry.attributes.position.array.every(Number.isFinite))
+ trail(b,0,true);assert.ok(!obj.visible)
+ b.p.z=120;trail(b,1,false);assert.ok(!obj.visible)
+ b.p.y+=7;trail(b,1,false);assert.ok(obj.visible)
+ b.v.y=25;trail(b,1,false);assert.ok(!obj.visible)
+})
+test('save has priority over a simultaneous shot and demolition credits the attacker',()=>{
+ const m=new Match({duo:true}),c=m.cars[0]
+ c.p.set(0,1,130);c.v.z=-30;m.ball.p.set(0,R,126);m.ball.v.z=30
+ m.touch(c,new V(0,0,-1))
+ assert.equal(c.notice.text,'SAVE  +50')
+ m.time+=1.5;c.hit=0;c.v.z=-40;m.ball.v.setScalar(0)
+ m.touch(c,new V(0,0,-1));assert.equal(c.notice.text,'SHOT ON GOAL  +10')
+ m.reset();assert.equal(c.notice,null)
+ assert.equal(impact().a.notice.text,'DEMOLITION')
+})
+test('simultaneous demolition clouds have independent lifetimes and clear on seek',()=>{
+ const original=globalThis.document
+ try{
+  globalThis.document={createElement:()=>({getContext:()=>({createRadialGradient:()=>({addColorStop(){}}),fillRect(){}})})}
+  const scene=new Scene(),fx=demolitionFX(scene,1)
+  fx.fire(new V());fx.step(.6);fx.fire(new V(12,0,0));fx.step(.55)
+  assert.equal(scene.children.filter(a=>a.visible).length,1)
+  fx.step(0,true);assert.ok(scene.children.every(a=>!a.visible))
+ }finally{if(original)globalThis.document=original;else delete globalThis.document}
+})

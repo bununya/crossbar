@@ -1,3 +1,5 @@
+import {arrowPosition,drawArrow,notice,ballTrail,demolitionFX} from './effects.mjs'
+let flight,demolitions
 import * as T from './three.module.js'
 import {car,football,stadium,mesh,teams,PI} from './models.mjs'
 import {R,HALF,OFFSET,center,floorHeight,V,forward,clamp,boundary} from './physics.mjs'
@@ -200,6 +202,7 @@ export function build(m,o,looks){
  cars=m.cars.map(c=>{let a=car(c.id?looks[c.id-1]:{...looks[0],paint:teams[c.team],model:c.team?8:6,trail:teams[c.team]},c.team);scene.add(a);return a})
  trails=cars.map(speedTrails)
  ball=football();scene.add(ball)
+ flight=ballTrail(scene);demolitions=demolitionFX(scene,o.particles)
  for(let i=0;i<=cars.length;i++){
  let a=mesh(scene,new T.CircleGeometry(1,24),new T.MeshBasicMaterial({color:0x051728,transparent:true,opacity:.34,depthWrite:false}));a.rotation.x=-PI/2;shadows.push(a)
  }
@@ -366,13 +369,18 @@ export function burst(type,c){
  if(type==='goal'){shake=.85;explode(c.p);return}
  if(type==='demo'||type==='reset'||type==='respawn'){
   const demo=type==='demo'
-  if(demo)shake=.48
+  if(demo){shake=.48;demolitions.fire(c.p)}
   const count=demo?20+config.particles*10:8
   for(let i=0;i<count;i++){
-   const part=mesh(scene,bits,demo?(i%3?0xff952c:0x343541):0x83edff)
-   part.position.copy(c.p);part.v=new V().randomDirection().multiplyScalar((demo?14:5)*(.5+Math.random()))
+   const part=mesh(scene,bits,demo?(i%3?0xffb434:0xfff5c7):0x83edff)
+   part.position.copy(c.p);part.v=new V().randomDirection().multiplyScalar((demo?23:5)*(.5+Math.random()))
    part.v.y=Math.abs(part.v.y)+2;part.life=demo?.55:.23
-   part.scale.setScalar(demo?(i%3?2.4:4.6):1.25);particles.push(part)
+   if(demo){
+    part.scale.set(.68,.68,4+Math.random()*8)
+    part.quaternion.setFromUnitVectors(new V(0,0,1),part.v.clone().normalize())
+    part.spark=true
+   }else part.scale.setScalar(1.25)
+   particles.push(part)
   }
   return
  }
@@ -442,6 +450,9 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
  const o=config,m=game,t=pb?pb.time:performance.now()/1000,W=hud.width,H=hud.height
  ctx.clearRect(0,0,W,H)
  let b=replay?.at(-1)||m.ball
+ const cut=!!pb?.cut||m.phase==='kick'||preview
+ demolitions.step(delta,cut||!!replay)
+ flight(b,m.last?.team,cut||m.phase==='goal'&&!replay)
  if(pb){
   if(pb.cut){
    tracks.count=cursor=0;previous.clear()
@@ -480,7 +491,7 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
  shadows.forEach((a,i)=>{let p=(cars[i]||ball).position;a.visible=!!o.shadows&&(cars[i]||ball).visible;a.position.set(p.x,.021,p.z);a.scale.setScalar(i===cars.length?1:1.56);a.material.opacity=.35/(1+p.y*.24)})
  animatePads(m,t)
  if(grass)grass.material.uniforms.time.value=t
- particles=particles.filter(a=>{a.position.addScaledVector(a.v,delta);a.rotation.x+=delta*8;a.v.y-=delta*17;if((a.life-=delta)<=0){scene.remove(a);return false}return true})
+ particles=particles.filter(a=>{a.position.addScaledVector(a.v,delta);if(a.spark)a.scale.z*=Math.exp(-delta*4);else a.rotation.x+=delta*8;a.v.y-=delta*17;if((a.life-=delta)<=0){scene.remove(a);return false}return true})
  let split=!pb&&!preview&&!replay&&m.o.duo,vert=split&&o.split===0,w=W/(vert?2:1),h=H/(split&&!vert?2:1)
  let rw=target.width*w/W,rh=target.height*h/H
  const direct=!o.aa&&!o.ao&&!o.bloom&&!o.motion
@@ -539,7 +550,7 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
   if(!pb.clean){
    const clock=m.ot?'OT':!isFinite(m.clock)?'∞':Math.floor(Math.ceil(m.clock)/60)+':'+String(Math.ceil(m.clock)%60).padStart(2,'0')
    overlay(m,null,0,w,h,clock,delta)
-   if(m.phase==='goal')label(m.scorer+' SCORES',w/2,h*.24,23,'#ffcf54',true)
+   if(m.phase==='goal')notice(ctx,m.scorer+' SCORES',w,h,1,4-m.wait,1.35,b.p.z<0?0:1,true)
    if(m.phase==='kick')label(Math.ceil(m.wait),w/2,h*.36,48,'#ffcf54')
   }
   continue
@@ -549,12 +560,16 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
  let u=clamp(Math.min(w/630,h/410),.68,1.35)
  let [bx,by,back]=project(b.p,cam,w,h)
  if(m.phase!=='goal')nameplates(m,cam,i,w,h,u,b,bx,by,back)
- if(back||bx<0||bx>w||by<0||by>h)label(back?'▼ BALL':bx<0?'◀ BALL':bx>w?'BALL ▶':'▲ BALL',back?w/2:clamp(bx,60,w-60),back?h-42:clamp(by,46,h-35),15*u,'#ffe184',true)
+ if(m.phase==='live')drawArrow(ctx,arrowPosition(b.p,cam,w,h,u,c.notice&&m.time-c.notice.time<1.4),u)
  let clock=m.ot?'OT':!isFinite(m.clock)?'∞':Math.floor(Math.ceil(m.clock)/60)+':'+String(Math.ceil(m.clock)%60).padStart(2,'0')
  overlay(m,c,i,w,h,clock,delta)
  if(c.demo&&m.phase==='live')label(Math.ceil(c.demo),w/2,h*.77,26*u,'#ffcf54')
  if(m.phase==='kick')label(Math.ceil(m.wait),w/2,h*.36,(63+15*(m.wait%1)**4)*u,'#ffcf54')
- if(m.phase==='goal')label(m.scorer+' SCORES',w/2,h*.26,(22+6*Math.max(0,m.wait-3.55))*u,'#ffe280',true)
+ if(m.phase==='live'&&c.notice)notice(ctx,c.notice.text,w,h,u,m.time-c.notice.time,1.4,c.team)
+ if(m.phase==='goal'){
+  const message=m.scorer+' SCORES'+(m.assist===c?'   ·   ASSIST +50':'')
+  notice(ctx,message,w,h,u,4-m.wait,1.14,m.scoringTeam,true)
+ }
  ctx.restore()
  }
  renderer.setRenderTarget(null);renderer.setScissorTest(false);renderer.setViewport(0,0,target.width,target.height)
