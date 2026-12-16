@@ -1,6 +1,6 @@
 import * as T from './three.module.js'
-import {mergeGeometries} from './BufferGeometryUtils.js'
-import {V,R,G,L,W,BAR,CORNER,rampRadius,LIP,ARCH,BACK,BEND} from './physics.mjs'
+import {mergeGeometries,mergeVertices} from './BufferGeometryUtils.js'
+import {V,R,G,L,W,BAR,CORNER,rampRadius,netRadius,LIP,ARCH,BACK,BEND} from './physics.mjs'
 export const teams=['#1685ff','#ff851b'],PI=Math.PI
 const cube=new T.BoxGeometry(),cache=new Map()
 function mat(color){
@@ -23,7 +23,7 @@ export function batch(g){
  o.updateMatrix()
  const geo=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone()
  geo.applyMatrix4(o.matrix)
- for(let k of Object.keys(geo.attributes))if(!['position','normal'].includes(k))geo.deleteAttribute(k)
+ for(let k of Object.keys(geo.attributes))if(!['position','normal'].includes(k)&&!(k==='uv'&&o.material.map))geo.deleteAttribute(k)
  let a=groups.get(o.material)||[];a.push(geo);groups.set(o.material,a);g.remove(o)
  }
  for(let [m,a] of groups)mesh(g,mergeGeometries(a),m)
@@ -39,8 +39,8 @@ function hull(g,m,rows){
   const a=rows[i-1],b=rows[i],c=rows[i+1]
   const left=blend(b,a,Math.min(.3,.14/(b[0]-a[0])))
   const right=blend(b,c,Math.min(.3,.14/(c[0]-b[0])))
-  for(let j=0;j<=4;j++){
-   const t=j/4
+  for(let j=0;j<=3;j++){
+   const t=j/3
    profile.push(blend(blend(left,b,t),blend(b,right,t),t))
   }
  }
@@ -88,14 +88,146 @@ function hull(g,m,rows){
 function tireShape(r,width){
  const w=width/2,b=Math.min(.063,w*.4)
  const profile=[[r*.66,-w],[r-b,-w],[r-b*.38,-w+b*.1],[r-b*.1,-w+b*.4],[r,-w+b]]
- return new T.LatheGeometry([...profile,...profile.slice().reverse().map(([x,y])=>[x,-y])].map(([x,y])=>new T.Vector2(x,y)),36)
+ return new T.LatheGeometry([...profile,...profile.slice().reverse().map(([x,y])=>[x,-y])].map(([x,y])=>new T.Vector2(x,y)),28)
+}
+function paintFinish(o){
+ const [roughness,metalness,coat]=[[.88,.03,0],[.2,.14,0],[.3,.52,0],[.48,.28,0],[.16,.3,1],[.13,.76,0],[.27,.36,.7]][o.finish]||[.2,.14,0]
+ const values={color:o.paint,roughness,metalness}
+ return coat?new T.MeshPhysicalMaterial({...values,clearcoat:coat,clearcoatRoughness:.12,iridescence:o.finish===6?.8:0}):new T.MeshStandardMaterial(values)
+}
+// Tiny repeating rubber texture. The sidewalls and brake faces use fixed
+// swatches in the same atlas, so each wheel only needs two draws.
+function rubberMaterial(){
+ const w=128,h=128,pixels=new Uint8Array(w*h*4)
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const d=Math.abs(y-64),line=(x+Math.floor(d*.98))%32
+  let value=d>47?36:d<2||Math.abs(d-30)<2||line<4?16:46
+  if(y<6)value=74
+  if(y>121)value=21
+  pixels.set([value,value+2,value+6,255],4*(y*w+x))
+ }
+ const map=new T.DataTexture(pixels,w,h)
+ map.colorSpace=T.SRGBColorSpace;map.wrapS=T.RepeatWrapping
+ map.generateMipmaps=true;map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;map.needsUpdate=true
+ return new T.MeshStandardMaterial({map,roughness:.83})
+}
+function wheelFinish(hub,r,width,s,rubber){
+ const tire=tireShape(r,width),uv=tire.attributes.uv
+ for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*8,[.09,.09,.1,.12,.17,.83,.88,.9,.91,.91][i%10])
+ mesh(hub,tire,rubber).rotation.z=PI/2
+ function disk(rad,depth,off,v){
+  const geo=new T.CylinderGeometry(rad,rad,depth,24),uv=geo.attributes.uv
+  for(let i=0;i<uv.count;i++)uv.setXY(i,.5,v)
+  mesh(hub,geo,rubber,off,0,0).rotation.z=PI/2
+ }
+ disk(r*.7,width-.07,0,.98)
+ disk(r*.535,.012,s*(width/2-.026),.02)
+ disk(.077,.023,s*(width/2+.022),.98)
+}
+function buildWheel(hub,r,width,s,o,metal,rubber){
+ hub.userData={radius:r,ride:hub.position.y}
+ const x=s*(width/2+.014),k=o.wheel||0
+ wheelFinish(hub,r,width,s,rubber)
+ mesh(hub,new T.CylinderGeometry(.046,.046,.027,12),metal,x+s*.014,0,0).rotation.z=PI/2
+ const ring=(radius,thick)=>{mesh(hub,new T.TorusGeometry(radius,thick,5,28),metal,x,0,0).rotation.y=PI/2}
+ ring(.69*r,.022)
+ const spokes=[6,8,5,5,10,3,7][k]
+ if(k===4)ring(.49*r,.013)
+ for(let i=0;i<spokes;i++){
+  const a=i*2*PI/spokes
+  const at=(d,b)=>new V(x-s*(.68-d)*.024,d*r*Math.cos(b),d*r*Math.sin(b))
+  const fork=k===3||k===5
+  const bend=k===6?.33:k===2?.16:0
+  bar(hub,metal,at(.12,a),at(fork?.37:.68,a+bend),k===4?.024:k===5?.083:.049)
+  if(fork)for(const dir of [-1,1])bar(hub,metal,at(.34,a),at(.68,a+dir*(k===5?.45:.21)),.037)
+ }
+ batch(hub)
+}
+function topper(body,o,y,z,accent){
+ const k=o.topper
+ if(!k)return
+ const c=new T.MeshStandardMaterial({color:o.cap||'#ffbe48',roughness:.31,metalness:.24})
+ const cylinder=(m,a,b,h,dy)=>mesh(body,new T.CylinderGeometry(a,b,h,18),m,0,y+dy,z)
+ cylinder(black,.22,.25,.065,.02)
+ if(k===1){
+  const verts=[],index=[]
+  for(let j=0;j<64;j++){
+   const a=j*PI/32,t=(1+Math.cos(a*8))*.5
+   const height=.19+t*t*(.128+.055*Math.cos(4*a))
+   for(const [r,h] of [[.29,.035],[.32+t*.043,height],[.29+t*.043,height],[.26,.035]])verts.push(r*Math.sin(a),h,r*Math.cos(a))
+   for(let k=0;k<3;k++){
+    const v=j*4+k,w=(v+4)%256
+    index.push(v,w,w+1,v,w+1,v+1)
+   }
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));geo.setIndex(index);geo.computeVertexNormals()
+  mesh(body,geo,c,0,y,z)
+  mesh(body,new T.TorusGeometry(.298,.025,6,32),c,0,y+.063,z).rotation.x=PI/2
+  for(let i=0;i<8;i++){
+   const a=i*PI/4
+   mesh(body,new T.OctahedronGeometry(.054),accent,.313*Math.sin(a),y+.16,z+.313*Math.cos(a))
+  }
+ }else if(k===2){
+  cylinder(c,.43,.43,.05,.074);cylinder(c,.29,.255,.45,.31);cylinder(accent,.274,.263,.094,.16)
+  mesh(body,new T.TorusGeometry(.28,.018,6,24),c,0,y+.53,z).rotation.x=PI/2
+ }else if(k===3){
+  for(const s of [-1,1]){
+   const ear=mesh(body,new T.SphereGeometry(1,12,8),c,s*.17,y+.33,z)
+   ear.scale.set(.112,.37,.092);ear.rotation.z=-s*.21
+   const inner=mesh(body,new T.SphereGeometry(1,10,6),accent,s*.18,y+.36,z-.058)
+   inner.scale.set(.064,.241,.048);inner.rotation.z=ear.rotation.z
+  }
+ }else if(k===4){
+  cylinder(c,.29,.26,.075,.09);cylinder(c,.05,.235,.48,.36)
+  cylinder(accent,.111,.145,.085,.40);cylinder(accent,.168,.20,.08,.26)
+ }else if(k===5){
+  cylinder(black,.024,.034,.39,.23)
+  mesh(body,new T.TorusGeometry(.39,.043,6,28),c,0,y+.44,z).rotation.x=PI/2
+ }else{
+  const path=new T.Shape()
+  path.moveTo(-.35,0);path.quadraticCurveTo(-.29,.25,-.38,.51)
+  path.quadraticCurveTo(-.06,.46,.36,0);path.closePath()
+  mesh(body,new T.ExtrudeGeometry(path,{depth:.09,bevelSegments:2,bevelSize:.022,bevelThickness:.028,curveSegments:8}),c,-.045,y+.05,z).rotation.y=PI/2
+ }
+ return c
+}
+function stripe(g,m,x,a,b,w=.086){
+ const delta=b[0]-a[0],rise=b[1]-a[1]
+ box(g,m,x,(a[1]+b[1])/2,(a[0]+b[0])/2,w,.006,Math.hypot(delta,rise)+.002).rotation.x=-Math.atan2(rise,delta)
+}
+function details(body,o,paint,accent,top,z,waist,deck,l,buggy){
+ const cap=topper(body,o,top,z,accent)
+ const lamps=lit(0xff3831)
+ for(const s of [-1,1]){
+  if(!buggy){
+   // Recessed rocker panels and a crease below the window sill.
+   bar(body,black,new V(s*(waist+.003),deck-.111,-.68),new V(s*(waist+.014),deck-.054,.63),.023)
+   box(body,black,s*(waist+.016),deck-.146,.34,.034,.038,.18)
+   box(body,paint,s*(waist+.018),-.245,0,.086,.108,1.35)
+   box(body,black,s*.69,-.244,-l-.062,.35,.09,.043)
+  }
+  if(o.decal===3||o.decal===4){
+   const x=s*(buggy?.88:waist+.033)
+   for(let j=0;j<(o.decal===3?3:1);j++){
+    const start=-.42+.22*j
+    bar(body,accent,new V(x,-.135,start),new V(x,deck-.115,start+.24),.084)
+   }
+   if(o.decal===4)bar(body,accent,new V(x,-.134,-.56),new V(x,-.134,.58),.077)
+  }
+  for(let j=0;j<2;j++)box(body,black,s*(.10+j*.105),-.25,l+.03,.034,.15,.218)
+ }
+ box(body,lamps,0,deck-.165,l+.079,.29,.029,.023)
+ return cap
 }
 export function car(o,team){
  if(o.model>=6)return racer(o,team) 
  const root=new T.Group(),body=new T.Group(),wheels=[],jets=[]
  root.scale.setScalar(1.12);root.add(body)
+ const rubber=rubberMaterial()
+ const rimPaint=new T.MeshStandardMaterial({color:o.rim||'#c8d5e2',metalness:.52,roughness:.28})
  let k=o.model,l=[1.99,2.05,1.87,1.6,2.12,1.94][k],h=[.32,.58,.43,.38,.23,.54][k],top=[.85,1.26,1.05,.97,.69,1.18][k]
- let paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.88,.19,.33][o.finish],metalness:[0,.12,.48][o.finish]}),trim=new T.MeshStandardMaterial({color:o.trim})
+ let paint=paintFinish(o),trim=new T.MeshStandardMaterial({color:o.trim})
  let windowMat=new T.MeshStandardMaterial({color:0x193047,roughness:.11,metalness:.35})
  hull(body,paint,[[-l,.87,-.29,h-.18],[-l+.43,1.04,-.31,h-.055],[-.7,1.06,-.32,h],[.8,1.07,-.32,h],[l-.25,1.04,-.27,h+.015],[l,.94,-.21,h-.04]])
  let end=[1.44,.52,1.66,1.38,1.56,1.82][k],start=[-.34,-.64,-.59,-.62,-.12,-.83][k]
@@ -106,26 +238,22 @@ export function car(o,team){
  for(let z of [start,end-.35])bar(body,paint,new V(s*.82,h,z),new V(s*.68,top,z),.075)
  box(body,black,s*1.051,-.19,0,.09,.15,1.67)
  box(body,trim,s*1.065,.01,0,.055,.11,1.75)
- box(body,paint,s*1.07,h+.08,-.54,.26,.12,.22)
+ box(body,black,s*.993,h+.043,-.54,.18,.06,.08)
+ box(body,paint,s*1.067,h+.087,-.54,.24,.095,.156).rotation.y=-s*.18
  box(body,lit(0xfff9ce),s*.64,h-.28,-l-.01,.44,.095,.04)
  box(body,black,s*.55,-.17,l,.38,.24,.14)
  if([0,2,4].includes(k))box(body,black,s*.64,h+.15,l-.21,.09,.31,.12)
- if(o.decal){
+ if(o.decal===1||o.decal===2){
  let x=o.decal===1?.19*s:.56*s
  box(body,trim,x,top+.034,(start+end-.35)/2,.185,.012,end-.35-start)
- bar(body,trim,new V(x,h-.166,-l),new V(x,h-.034,-l+.43),.05).scale.x=.18
- bar(body,trim,new V(x,h-.034,-l+.43),new V(x,h+.017,-.87),.05).scale.x=.18
+ stripe(body,trim,x,[-l,h-.176],[-l+.43,h-.05],.185)
+ stripe(body,trim,x,[-l+.43,h-.05],[-1,h-.01],.185)
  box(body,trim,x,h-.175,l+.018,.19,.23,.023)
  }
  let jet=mesh(root,new T.ConeGeometry(.16,1,9),lit(o.trail),s*.55,-.16,l+.56);jet.rotation.x=PI/2;jets.push(jet)
  for(let a of [-1,1]){
  let hub=new T.Group(),r=k===1?.49:.413;hub.position.set(s*1.005,r-.62,a*l*.618);root.add(hub)
- mesh(hub,new T.CylinderGeometry(.095,.095,.398,12),trim).rotation.z=PI/2
- let tire=mesh(hub,tireShape(r,.32),black);tire.rotation.z=PI/2
- mesh(hub,new T.CylinderGeometry(r*.72,r*.72,.335,20),o.wheel===2?0x252e37:silver).rotation.z=PI/2
- mesh(hub,new T.CylinderGeometry(r*.56,r*.56,.35,20),black).rotation.z=PI/2
- for(let j=0;j<3+o.wheel;j++)box(hub,o.wheel===1?0xe3a958:silver,s*.18,0,0,.04,.047,r*1.32).rotation.x=j*PI/(3+o.wheel)
- batch(hub);wheels.push(hub)
+ buildWheel(hub,r,.32,s,o,rimPaint,rubber);wheels.push(hub)
  }
  }
  box(body,black,0,-.21,-l,.91,.18,.08)
@@ -135,7 +263,7 @@ export function car(o,team){
  // Model-specific details stay inside a shared driving envelope.
  if(k===0)for(let x of [-.87,.87])box(body,black,x,h+.38,l-.22,.06,.22,.45)
  if(k===1)for(let x of [-.94,.94])box(body,paint,x,h+.12,1.24,.16,.24,1.43)
- if(k===2)box(body,black,0,top+.09,.1,.62,.14,.54)
+ if(k===2&&!o.topper)box(body,black,0,top+.09,.1,.62,.14,.54)
  if(k===3)box(body,paint,0,top,1.14,1.72,.09,.38)
  if(k===4){
   box(body,black,0,-.26,-l,2.15,.09,.21)
@@ -151,14 +279,15 @@ export function car(o,team){
   mesh(body,new T.CylinderGeometry(.125,.14,.19,16),silver,x*.55,-.16,l+.05).rotation.x=PI/2
   mesh(body,new T.CylinderGeometry(.096,.1,.2,16),black,x*.55,-.16,l+.06).rotation.x=PI/2
   for(let z of [-1,1]){
-   let arch=mesh(body,new T.TorusGeometry(k===1?.535:.462,.058,10,32,PI),[1,5].includes(k)?black:paint,x*1.054,(k===1?.49:.413)-.62,z*l*.618)
+   let arch=mesh(body,new T.TorusGeometry(k===1?.535:.462,.058,6,28,PI),[1,5].includes(k)?black:paint,x*1.054,(k===1?.49:.413)-.62,z*l*.618)
    arch.rotation.y=PI/2
   }
  }
  for(let j=-2;j<=2;j++)box(body,black,j*.155,-.258,l-.04,.042,.17,.4)
  
+ const cap=details(body,o,paint,trim,top+[.034,.034,.034,.034,.034,.195][k],(start+end-.35)/2,1.06,h,l,false)
  batch(body);root.traverse(m=>{if(m.isMesh)m.castShadow=true})
- return finishCar(root,wheels,jets,body,paint,trim)
+ return finishCar(root,wheels,jets,body,paint,trim,rimPaint,cap,o)
 }
 export function football(){
  let g=new T.Group();g.scale.setScalar(R/1.27);mesh(g,new T.SphereGeometry(1.27*.99,36,24),0xf4efe2)
@@ -183,6 +312,7 @@ function texture(w,h,draw){
 }
 // Cross-sections share the same centres and radii as boundary().
 function goalShell(scene,g,s,color,steps,glass,night){
+ steps=Math.min(steps,14)
  const cx=G-ARCH,cy=BAR-ARCH,net=[],shell=[],corners=[]
  const line=(a,b)=>net.push(...a.toArray(),...b.toArray())
  const strip=(a,b,data)=>{
@@ -192,12 +322,21 @@ function goalShell(scene,g,s,color,steps,glass,night){
  const panel=(data,material)=>{
   const geo=new T.BufferGeometry()
   geo.setAttribute('position',new T.Float32BufferAttribute(data,3))
-  geo.computeVertexNormals();material.side=T.DoubleSide;mesh(g,geo,material)
+  const smooth=mergeVertices(geo)
+  smooth.computeVertexNormals();material.side=T.DoubleSide;mesh(g,smooth,material)
  }
- function profile(r,z){
+ const footSteps=8
+ function profile(r,z,foot=false){
+  const inset=ARCH-r
+  const radius=z>BACK-BEND?Math.max(0,BEND-inset):netRadius(z)
+  const base=z>BACK-BEND?BEND:radius
   const side=a=>{
    const row=[]
-   for(let i=0;i<7;i++)row.push(new V(a*(cx+r),cy*i/7,s*z))
+   if(foot)for(let i=0;i<footSteps;i++){
+    const t=i*PI/(2*footSteps)
+    row.push(new V(a*(cx+r-radius+radius*Math.sin(t)),base-radius*Math.cos(t),s*z))
+   }
+   for(let i=0;i<7;i++)row.push(new V(a*(cx+r),base+(cy-base)*i/7,s*z))
    for(let i=0;i<=steps;i++){
     let t=i*PI/(2*steps)
     row.push(new V(a*(cx+r*Math.cos(t)),cy+r*Math.sin(t),s*z))
@@ -223,24 +362,51 @@ function goalShell(scene,g,s,color,steps,glass,night){
   const row=profile(ARCH+LIP*(1-Math.sin(angle)),L+LIP*(1-Math.cos(angle)))
   strip(last,row,shell);last=row
  }
- panel(shell,new T.MeshStandardMaterial({color,roughness:.4,metalness:.22}))
+ panel(shell,new T.MeshStandardMaterial({color:0x142339,roughness:.36,metalness:.33}))
+ const edge=profile(ARCH+LIP-.15,L+.015)
+ mesh(g,new T.TubeGeometry(new T.CatmullRomCurve3(edge),edge.length*2,.109,6,false),lit(color))
  const rim=new T.TubeGeometry(new T.CatmullRomCurve3(last),last.length*2,.16,8,false)
  mesh(g,rim,lit(color))
+ last=profile(ARCH,L+LIP,true)
+ const floor=[],inner=[],baseTrim=[]
  const extend=(row,cross)=>{
+  const tail=row.length-1
+  for(const j of [0,tail-footSteps])strip(last.slice(j,j+footSteps+1),row.slice(j,j+footSteps+1),floor)
+  strip(last.slice(footSteps,-footSteps),row.slice(footSteps,-footSteps),inner)
+  const a=last[0],b=row[0]
+  if(Math.abs(b.z)>BACK-BEND){
+   strip([last[tail],a],[row[tail],b],floor)
+   for(let j=-10;j<=10;j++){
+    line(new V(cx*j/11,a.y+.022,a.z),new V(cx*j/11,b.y+.022,b.z))
+   }
+  }
+  for(const j of [footSteps,tail-footSteps]){
+   const band=v=>[new V(v.x*.999,v.y,v.z),new V(v.x*.999,v.y+.15,v.z)]
+   strip(band(last[j]),band(row[j]),baseTrim)
+  }
   for(let i=0;i<row.length;i++){
-   if(i<7||i>=row.length-7||i%2===0)line(last[i],row[i])
-   if(cross&&i)line(row[i-1],row[i])
+   if(i%2===0&&i>=footSteps&&i<=tail-footSteps)line(last[i],row[i])
+   if(cross&&i>footSteps&&i<row.length-footSteps)line(row[i-1],row[i])
   }
   last=row
  }
- for(let i=1;i<=10;i++)extend(profile(ARCH,L+LIP+(BACK-BEND-L-LIP)*i/10),true)
+ for(let i=1;i<=12;i++)extend(profile(ARCH,L+LIP+(BACK-BEND-L-LIP)*i/12,true),i%2===0)
  for(let i=1;i<=steps;i++){
   const t=i*PI/(2*steps)
-  extend(profile(ARCH-BEND*(1-Math.cos(t)),BACK-BEND+BEND*Math.sin(t)),i%4===0||i===steps)
+  extend(profile(ARCH-BEND*(1-Math.cos(t)),BACK-BEND+BEND*Math.sin(t),true),i%4===0||i===steps)
  }
+ panel(floor,new T.MeshStandardMaterial({color:night?0x244558:0x25755b,roughness:.85}))
+ for(let j=footSteps;j<last.length/2-1;j++){
+  const k=last.length-1-j
+  strip([last[j],last[k]],[last[j+1],last[k-1]],inner)
+  if(j>=footSteps+7+steps-1)break
+ }
+ panel(inner,new T.MeshBasicMaterial({color:0x102844,transparent:true,opacity:.22,depthWrite:false}))
+ strip([last[0],last.at(-1)],[last[0].clone().add(new V(0,.15,0)),last.at(-1).clone().add(new V(0,.15,0))],baseTrim)
+ panel(baseTrim,lit(color))
  const depth=s*BACK
- for(let i=-11;i<=11;i++)line(new V(cx*i/11,0,depth),new V(cx*i/11,BAR-BEND,depth))
- for(let i=0;i<=7;i++)line(last[i],last[last.length-1-i])
+ for(let i=-11;i<=11;i++)line(new V(cx*i/11,BEND,depth),new V(cx*i/11,BAR-BEND,depth))
+ for(let i=footSteps;i<=footSteps+7;i++)line(last[i],last[last.length-1-i])
  const geo=new T.BufferGeometry()
  geo.setAttribute('position',new T.Float32BufferAttribute(net,3))
  scene.add(new T.LineSegments(geo,new T.LineBasicMaterial({color,transparent:true,opacity:.64})))
@@ -416,9 +582,11 @@ export function stadium(scene,o){
 function racer(o,team){
  const root=new T.Group(),body=new T.Group(),wheels=[],jets=[]
  root.scale.setScalar(1.12);root.add(body)
+ const rubber=rubberMaterial()
+ const rimPaint=new T.MeshStandardMaterial({color:o.rim||'#c8d5e2',metalness:.52,roughness:.28})
  const fennec=o.model===9,octane=o.model===10
  const buggy=o.model===6||octane,hatch=o.model===8||fennec
- const paint=new T.MeshStandardMaterial({color:o.paint,roughness:[.76,.21,.32][o.finish],metalness:[.04,.25,.55][o.finish]})
+ const paint=paintFinish(o)
  const glass=new T.MeshStandardMaterial({color:0x122339,roughness:.1,metalness:.42})
  const alloy=mat(silver),accent=new T.MeshStandardMaterial({color:o.trim}),led=lit(0xeaffff),red=lit(0xff3020),flame=lit(o.trail)
  if(hatch)root.scale.set(1.145,1.12,.99)
@@ -440,6 +608,11 @@ function racer(o,team){
  hull(body,paint,[[front-.04,width-.08,roof-.075,roof+.035],[front+.17,width,roof-.09,roof+.08],[rear,width,roof-.07,roof+.055],[rear+.1,width-.05,roof-.1,roof+.025]])
  box(body,black,0,-.25,-l,2*nose+.14,.14,.16)
  box(body,black,0,deck-.27,-l-.025,nose*1.94,.24,.08)
+ if(!buggy){
+  for(let i=0;i<3;i++)box(body,black,0,-.171+.051*i,-l-.085,1.01,.023,.063)
+  box(body,paint,0,-.202,-l-.059,1.92,.077,.116)
+  box(body,black,0,-.314,-l-.024,2.06,.05,.234)
+ }
  box(body,black,0,-.225,l,buggy?1.23:1.98,.21,.14)
  box(body,lit(teams[team]),0,deck-.1,l+.025,.52,.075,.06)
  for(let s of [-1,1]){
@@ -447,9 +620,9 @@ function racer(o,team){
   const rail=(m,a,b,r)=>bar(body,m,point(...a),point(...b),r)
   if(!octane)rail(paint,[width+.04,deck,-.97],[width-.045,roof,front],.067)
   if(!octane)rail(paint,[width-.045,roof,rear],[width+.045,deck+.07,l-.14],hatch?.145:.088)
-  if(!octane)rail(black,[width,deck,.28],[width-.045,roof,.32],.061)
-  rail(paint,[waist,-.21,-.67],[waist,-.21,.67],.115)
-  rail(accent,[waist+.059,-.21,-.63],[waist+.059,-.21,.63],.031)
+  if(!octane&&!fennec)rail(black,[width,deck,.28],[width-.045,roof,.32],.061)
+  rail(paint,[waist+(buggy?.084:0),-.21,-.67],[waist+(buggy?.084:0),-.21,.67],.115)
+  rail(accent,[waist+(buggy?.143:.059),-.21,-.63],[waist+(buggy?.143:.059),-.21,.63],.031)
   if(octane){
    rail(paint,[.57,.29,-1.19],[.54,.94,front],.093)
    rail(paint,[.55,.94,rear],[.64,.39,.89],.12)
@@ -459,46 +632,41 @@ function racer(o,team){
     path.absarc(0,0,.647,.65,PI-.65,false)
     path.absarc(0,0,.59,PI-.65,.65,true)
     path.closePath()
-    const geo=new T.ExtrudeGeometry(path,{depth:.4,bevelEnabled:true,bevelSize:.014,bevelThickness:.015,bevelSegments:2,curveSegments:18})
+    const geo=new T.ExtrudeGeometry(path,{depth:.4,bevelEnabled:true,bevelSize:.014,bevelThickness:.015,bevelSegments:2,curveSegments:10})
     mesh(body,geo,paint,s*1.035-.2,-.095,z).rotation.y=PI/2
    }
   }
   if(fennec){
-   rail(black,[1.065,-.14,.24],[1.069,.38,.5],.075)
-   rail(paint,[.94,.47,.88],[.87,.97,.88],.087)
+   rail(black,[1.063,-.14,.24],[1.067,.34,.44],.031)
+   rail(paint,[.945,.47,.69],[.865,.97,.79],.092)
   }
-  if(o.decal){
-   const x=o.decal===1?.13:width*(octane?.53:.66)
+  if(o.decal===1||o.decal===2){
+   const x=s*(o.decal===1?.13:width*(octane?.53:.66))
    if(octane){
-    rail(accent,[x,.059,-l],[x,.26,-1.28],.054)
-    rail(accent,[x,.26,-1.28],[x,.325,-1.14],.054)
+    stripe(body,accent,x,[-l,.049],[-1.28,.249])
+    stripe(body,accent,x,[-1.28,.249],[-1.175,.297])
    }else{
-   rail(accent,[x,deck-.175,-l],[x,deck-.094,-l+.27],.068)
-   rail(accent,[x,deck-.094,-l+.27],[x,deck+.016,-.94],.068)
+   stripe(body,accent,x,[-l,deck-.185],[-l+.27,deck-.105])
+   stripe(body,accent,x,[-l+.27,deck-.105],[-.945,deck-.008])
    }
-   rail(accent,[x,roof+.09,front+.15],[x,roof+.065,rear],.068)
+   stripe(body,accent,x,[front+.17,roof+.084],[rear,roof+.059])
   }
   const r=buggy?.525:hatch?.47:.445
   for(let a of [-1,1]){
    const z=a*(buggy?1.18:hatch?1.16:1.32),x=buggy?1.035:.97
    let hub=new T.Group();hub.position.set(s*x,r-.62,z);root.add(hub);wheels.push(hub)
-   const rim=(m,radius,length)=>mesh(hub,new T.CylinderGeometry(radius,radius,length,32),m).rotation.z=PI/2
-   mesh(hub,tireShape(r,.43),0x11151c).rotation.z=PI/2;rim(o.wheel===1?0xe9af51:alloy,r*.74,.445);rim(black,r*.625,.45);rim(accent,.093,.485)
-   for(let j=0;j<5+o.wheel;j++){
-    let a=j*PI/(5+o.wheel)
-    box(hub,[alloy,0xe9af51,0x435672][o.wheel],s*.23,0,0,.022,.04,r*1.34).rotation.x=a
-   }
+   buildWheel(hub,r,.43,s,o,rimPaint,rubber)
    if(buggy){
     rail(alloy,[.4,-.24,z-.24],[1,-.08,z],.083)
     rail(black,[.38,.05,z+.3],[1,-.08,z],.105)
    }
-   batch(hub)
    if(octane)continue
-   const fender=mesh(body,new T.TorusGeometry(r+.071,buggy?.052:.078,10,32,buggy?1.88:PI),buggy?paint:black,s*(buggy?.96:1.079),r-.62,z)
+   const fender=mesh(body,new T.TorusGeometry(r+.071,buggy?.052:.078,6,28,buggy?1.88:PI),buggy?paint:black,s*(buggy?.96:1.079),r-.62,z)
    fender.rotation.order='YXZ';fender.rotation.y=PI/2;fender.rotation.z=buggy?.63:0
   }
   if(fennec){
    box(body,black,s*.69,.176,-l-.065,.53,.22,.095)
+   box(body,led,s*.68,-.094,-l-.1,.27,.033,.027)
    box(body,led,s*.68,.203,-l-.12,.39,.077,.025)
    box(body,led,s*.86,.151,-l-.12,.035,.121,.025)
   }else if(buggy||hatch){
@@ -514,7 +682,8 @@ function racer(o,team){
    rail(alloy,[.55,.21,1.61],[.65,1.08,1.69],.065)
    box(body,paint,s*1.02,1.09,1.69,.064,.32,.57).rotation.x=.18
   }else{
-   box(body,paint,s*1.04,deck+.06,-.55,.28,.135,.18)
+   hull(body,paint,[[-.66,.065,deck+.032,deck+.102],[-.56,.15,deck+.011,deck+.142],[-.455,.133,deck+.02,deck+.119]])
+   body.children.at(-1).position.x=s*1.045
   }
   const ex=buggy?.335:.58
   if(!hatch)box(body,red,s*(buggy?.44:.69),deck-.093,l+.036,buggy?.25:.52,.085,.052)
@@ -537,12 +706,28 @@ function racer(o,team){
   box(body,paint,0,.39,1.98,2.16,.097,.28).rotation.x=.24
   for(let j=0;j<4;j++)box(body,black,0,.224+j*.022,-1.66+j*.133,.65,.06,.083)
  }
+ if(buggy){
+  for(let j=0;j<4;j++)box(body,alloy,0,.695-j*.045,.94+.105*j,.75,.035,.062)
+  for(const s of [-1,1]){
+   bar(body,alloy,new V(.23*s,-.25,-l-.116),new V(.23*s,.04,-l-.117),.042)
+   bar(body,black,new V(.46*s,.66,.88),new V(.61*s,.29,1.31),.061)
+  }
+  box(body,alloy,0,-.246,-l-.11,1.09,.048,.045)
+ }else{
+  for(const s of [-1,1]){
+   bar(body,black,new V(s*(width+.025),deck+.04,-.855),new V(s*(width+.025),deck+.085,rear),.039)
+   box(body,black,s*1.05,deck+.073,-.456,.193,.078,.015)
+  }
+ }
+ const cap=details(body,o,paint,accent,roof+.073,(front+rear)/2,waist,deck,l,buggy)
  batch(body);root.traverse(a=>{if(a.isMesh)a.castShadow=true})
- return finishCar(root,wheels,jets,body,paint,accent)
+ return finishCar(root,wheels,jets,body,paint,accent,rimPaint,cap,o)
 }
 
-function finishCar(root,wheels,jets,body,paint,trim){
- const paints={paint:[paint],trim:[trim],trail:jets.map(j=>j.material)}
+function finishCar(root,wheels,jets,body,paint,trim,rimPaint,cap,o){
+ const paints={rim:[rimPaint],cap:cap?[cap]:[],paint:[paint],trim:[trim],trail:jets.map(j=>j.material)}
  root.traverse(a=>{if(a.isMesh&&cache.get(a.material.color.getHex())!==a.material)a.material.userData.owned=true})
- return Object.assign(root,{wheels,jets,body,paints})
+ const ribbon=new T.Color(o.ribbon||o.trail)
+ paints.ribbon=[{color:ribbon}]
+ return Object.assign(root,{wheels,jets,body,paints,ribbon})
 }

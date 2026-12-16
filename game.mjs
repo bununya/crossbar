@@ -21,6 +21,10 @@ if(!data.presetVersion){
 }
 let deletingPreset=null
 data.o.record??=true
+for(const look of [...data.looks,...data.slots.flat()].filter(Boolean)){
+ look.topper??=0;look.cap??='#ffbb42';look.ribbon??=look.trail
+ look.rim??=['#bcccd5','#e3a958','#435672'][look.wheel]||'#bcccd5'
+}
 let {o,players,looks,slots}=data,screen='home',player=0,tab=0,game,preview,capture,update='',actions=[],history=[],acc=0,tick=0,paused=false,dirty=false
 let save=()=>{if(!test)localStorage.crossbar1=JSON.stringify(data)}
 const arenas=['Summit Stadium','Metro Dome','Coastal Park'],tabs=['Gameplay','Controls','Camera','Graphics','Audio']
@@ -141,9 +145,16 @@ function garage(){
   btn('<img draggable="false" alt="" src="'+photos[i]+'">'+name,()=>{
    a.model=i;save();refresh();render(true)
   },a.model===i?'selected':'')).join('')+'</div>'
- s+='<div class="swatches">'
- for(let [k,t] of [['paint','Primary'],['trim','Accent'],['trail','Exhaust']])s+='<label>'+t+'<input type="color" data-color="'+k+'" value="'+a[k]+'"></label>'
- s+='</div>'+select('Finish',a,'finish',['Matte','Gloss','Metallic'],refresh)+select('Wheels',a,'wheel',['Alloy','Bronze','Carbon'],refresh)+select('Livery',a,'decal',['Clean','Twin stripe','Outboard'],refresh)
+ const colors=fields=>'<div class="swatches">'+fields.map(([k,t])=>'<label>'+t+'<input type="color" data-color="'+k+'" value="'+a[k]+'"></label>').join('')+'</div>'
+ s+=colors([['paint','Primary'],['trim','Accent'],['rim','Rims']])
+ s+=select('Finish',a,'finish',['Matte','Gloss','Metallic','Satin','Clear coat','Chrome','Pearlescent'],refresh)
+ s+=select('Livery',a,'decal',['Clean','Twin stripe','Outboard','Slashes','Circuit'],refresh)
+ s+=select('Wheels',a,'wheel',['Alloy','Bronze','Carbon','Split five','Turbine','Tripod','Vortex'],()=>{
+  if(a.wheel<3)a.rim=['#bcccd5','#e3a958','#435672'][a.wheel]
+  refresh()
+ })
+ s+=select('Topper',a,'topper',['None','Crown','Top hat','Bunny ears','Traffic cone','Halo','Shark fin'],refresh)
+ s+=colors([['trail','Boost'],['ribbon','Speed trail'],['cap','Topper']])
  for(let i=0;i<2;i++)s+='<div class="row">'+btn('Save '+(i+1),()=>{slots[player][i]={...a};save();toast('Preset saved');render(true)})+btn(slots[player][i]?'Load '+(i+1):'Empty',()=>{if(slots[player][i]){looks[player]={...slots[player][i]};save();updatePreview(looks[player],player);render(true)}})+'</div>'
  return s
 }
@@ -234,7 +245,7 @@ function render(keep=false){
  actions=[];main.className=['settings','pause','end','replays'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s=''
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.4<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.5<br>'+updates()+'</footer>'
  else if(screen==='replays')s='<h2>Replays</h2>'+replayList()+btn('Back',home)
  else if(screen==='end'){
  s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+(lastMatch?btn('Watch replay',()=>watchMatch(lastMatch)):'')+btn('Main menu',home)

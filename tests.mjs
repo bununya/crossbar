@@ -683,3 +683,54 @@ test('simultaneous demolition clouds have independent lifetimes and clear on see
   fx.step(0,true);assert.ok(scene.children.every(a=>!a.visible))
  }finally{if(original)globalThis.document=original;else delete globalThis.document}
 })
+
+import {netRadius} from './physics.mjs'
+import {suspension} from './effects.mjs'
+test('lower net, back floor and compound corners meet on both goals',()=>{
+ for(const side of [-1,1])for(const sign of [-1,1]){
+  for(const z of [L+LIP+1,168,178,BACK-BEND]){
+   const rad=netRadius(z)
+   for(let j=0;j<=12;j++){
+    const t=j*Math.PI/24
+    const p=new V(side*(G-rad+rad*Math.sin(t)),rad*(1-Math.cos(t)),z*sign)
+    const [d,n]=boundary(p,R)
+    close(d,0);close(n.length(),1)
+   }
+  }
+  for(let j=0;j<=16;j++){
+   const t=j*Math.PI/32
+   for(const vertical of [1,-1]){
+    const normal=new V(-side*Math.cos(t)*.6,vertical*Math.cos(t)*.8,-sign*Math.sin(t))
+    const p=new V(side*(G-BEND),BEND,sign*(BACK-BEND)).addScaledVector(normal,-BEND)
+    if(vertical<0)p.set(side*(G-ARCH),BAR-ARCH,sign*(BACK-BEND)).add(new V(side*.6,.8,0).multiplyScalar(ARCH-BEND)).addScaledVector(normal,-BEND)
+    const [d,n]=boundary(p,R)
+    close(d,0);close(n.distanceTo(normal),0)
+   }
+  }
+ }
+})
+const customLook={paint:'#386daa',trim:'#fdcb93',trail:'#ff60a8',ribbon:'#bb3311',cap:'#ff9900',rim:'#d3f3ff',wheel:3,finish:2,topper:1,decal:1,model:9}
+test('all bodies support new finishes, topper anchors, independent tint and two draws per wheel',()=>{
+ for(let model=0;model<11;model++){
+  const o={...customLook,model,wheel:model%7,finish:(model+2)%7,topper:1+model%6,decal:model%5}
+  const a=car(o,0)
+  for(const [key,materials] of Object.entries(a.paints)){
+   assert.ok(materials.length)
+   for(const m of materials)assert.equal('#'+m.color.getHexString(),o[key])
+  }
+  for(const w of a.wheels)assert.equal(w.children.length,2)
+  a.traverse(v=>{if(v.isMesh)assert.ok(v.geometry.attributes.position.array.every(Number.isFinite))})
+ }
+})
+test('suspension extends in air, compresses and settles on landing without moving hitbox',()=>{
+ const a=car(customLook,0),m=new Match({free:true}),c=m.cars[0],start=c.p.clone()
+ suspension(a,c,dt,true)
+ c.ground=false;c.v.y=-28
+ for(let j=0;j<35;j++)suspension(a,c,dt)
+ assert.ok(a.wheels.every(w=>w.position.y<w.userData.ride-.06))
+ c.ground=true;c.v.y=0
+ for(let j=0;j<8;j++)suspension(a,c,dt)
+ assert.ok(a.body.position.y<-.02)
+ for(let j=0;j<120;j++)suspension(a,c,dt)
+ close(a.body.position.y,0,.001);assert.deepEqual(start,c.p)
+})

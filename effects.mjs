@@ -144,3 +144,36 @@ export function demolitionFX(scene,quality){
   }
  }
 }
+
+// Visual suspension only. Keep contact points and gameplay collision boxes unchanged.
+export function suspension(a,c,dt,reset=false){
+ const velocity=a.userData.localVelocity??=new V()
+ const q=a.userData.inverse??=new T.Quaternion()
+ velocity.copy(c.v).applyQuaternion(q.copy(c.q).invert())
+ const speed=-velocity.z
+ if(reset||!a.userData.springs)a.userData.springs={speed,ground:c.ground,vy:velocity.y,drop:0,compression:0,rate:0,roll:0,pitch:0,steer:0}
+ const s=a.userData.springs
+ if(dt>0){
+  const response=1-Math.exp(-12*dt)
+  if(c.ground&&!s.ground)s.rate=-clamp(-s.vy*.088,.4,3.1)
+  const pitch=c.ground?clamp((speed-s.speed)/dt*.00078,-.047,.037):0
+  const roll=c.ground?-c.steer*clamp(Math.abs(speed)/45,0,1)*.058:0
+  s.pitch+=(pitch-s.pitch)*response;s.roll+=(roll-s.roll)*response
+  s.steer+=(c.steer-s.steer)*(1-Math.exp(-24*dt))
+  s.drop+=((c.ground?0:.09)-s.drop)*response
+  const step=Math.min(.1,dt),n=Math.ceil(step*120),h=step/n
+  for(let i=0;i<n;i++){
+   s.rate+=(-335*s.compression-22*s.rate)*h
+   s.compression=clamp(s.compression+s.rate*h,-.085,.04)
+  }
+  s.speed=speed;s.vy=velocity.y;s.ground=c.ground
+ }
+ a.body.position.y=s.compression+s.drop*.18
+ a.body.rotation.set(s.pitch,0,s.roll)
+ for(const w of a.wheels){
+  w.position.y=w.userData.ride-s.drop
+  w.rotation.order='YXZ'
+  w.rotation.x=-c.travel/(w.userData.radius*a.scale.y)
+  w.rotation.y=w.position.z<0?-s.steer*.445:0
+ }
+}

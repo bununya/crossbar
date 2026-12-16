@@ -1,4 +1,4 @@
-import {arrowPosition,drawArrow,notice,ballTrail,demolitionFX} from './effects.mjs'
+import {arrowPosition,drawArrow,notice,ballTrail,demolitionFX,suspension} from './effects.mjs'
 let flight,demolitions
 import * as T from './three.module.js'
 import {car,football,stadium,mesh,teams,PI} from './models.mjs'
@@ -89,7 +89,7 @@ function speedTrails(car){
  }
  geo.setAttribute('position',positions.setUsage(T.DynamicDrawUsage))
  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));geo.setIndex(indices)
- const ribbon=mesh(scene,geo,new T.MeshBasicMaterial({color:car.jets[0].material.color,vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,opacity:.83,depthWrite:false}))
+ const ribbon=mesh(scene,geo,new T.MeshBasicMaterial({color:car.ribbon,vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,opacity:.83,depthWrite:false}))
  ribbon.frustumCulled=false;ribbon.visible=false
  const path=[],offset=new V(),point=new V()
  return (active,delta)=>{
@@ -146,7 +146,7 @@ function releaseCar(a){
  a.traverse(o=>{
   if(!o.isMesh)return
   o.geometry.dispose()
-  if(o.material.userData.owned)o.material.dispose()
+  if(o.material.userData.owned){o.material.map?.dispose();o.material.dispose()}
  })
 }
 export function catalogue(){
@@ -192,11 +192,14 @@ export function build(m,o,looks){
  renderer.shadowMap.enabled=!!o.shadows;renderer.shadowMap.type=T.PCFShadowMap
  stadium(scene,o);grass=scene.getObjectByName('Grass');initTracks();buildOverlay(m)
  if(o.reflections){
- let a=document.createElement('canvas');a.width=o.reflections*256;a.height=a.width/2
+ let a=document.createElement('canvas');a.width=(o.reflections||1)*256;a.height=a.width/2
  let c=a.getContext('2d'),grad=c.createLinearGradient(0,0,0,a.height)
- ;['#749bd1','#ffffee','#1b253f','#568a63'].forEach((s,i)=>grad.addColorStop([0,.47,.51,1][i],s))
+ ;['#55759f','#fffbe9','#152133','#385548'].forEach((s,i)=>grad.addColorStop([0,.47,.51,1][i],s))
  c.fillStyle=grad;c.fillRect(0,0,a.width,a.height)
- if(o.reflections===2){c.fillStyle='white';for(let x=0;x<512;x+=38)c.fillRect(x,83,21,12)}
+ c.fillStyle='white'
+ for(let x=0;x<a.width;x+=a.width/6)c.fillRect(x,a.height*.23,a.width*.073,a.height*.065)
+ c.fillStyle='#192238'
+ for(let x=0;x<a.width;x+=a.width/4)c.fillRect(x,a.height*.34,a.width*.083,a.height*.12)
  let t=new T.CanvasTexture(a);t.mapping=T.EquirectangularReflectionMapping;scene.environment=t;scene.environmentIntensity=.47
  }
  cars=m.cars.map(c=>{let a=car(c.id?looks[c.id-1]:{...looks[0],paint:teams[c.team],model:c.team?8:6,trail:teams[c.team]},c.team);scene.add(a);return a})
@@ -479,13 +482,17 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
  if(pb?.resetTrails)trails[i](false,0)
  trails[i](a.visible&&c.supersonic&&m.phase==='live'&&!preview,delta)
  if(boxes[i])boxes[i].visible=a.visible
- if(!a.visible){previous.delete(c);return}
+ if(!a.visible){previous.delete(c);a.userData.springs=null;return}
  if(boxes[i]){boxes[i].position.copy(center(c));boxes[i].quaternion.copy(c.q)}
  if(!preview&&!replay&&delta)skid(c)
- a.wheels.forEach(w=>{w.rotation.order='YXZ';w.rotation.x=-c.travel*2.11;w.rotation.y=w.position.z<0?-c.steer*.41:0})
- a.body.position.y=c.ground?Math.sin(c.travel*2)*.018:-.065
- a.body.rotation.z=-c.steer*.045
- for(let j of a.jets){j.visible=garage||c.boost;j.scale.y=garage?1+.18*Math.sin(t*12):.7+Math.random()*1.8}
+ suspension(a,c,delta,!!pb?.resetTrails||m.phase==='kick'||!!c.demo)
+ for(const j of a.jets){
+  j.visible=garage||c.boost
+  j.userData.base??=j.position.z-.5
+  j.scale.y=garage?1+.18*Math.sin(t*12):1.55+.38*Math.sin(t*53)+.24*Math.sin(t*89)
+  j.position.z=j.userData.base+j.scale.y*.5
+  j.position.y=a.body.position.y+(j.userData.ride??=j.position.y)-a.body.rotation.x*j.userData.base
+ }
  if(c.boost&&!replay&&delta)burst('jet',c)
  })
  shadows.forEach((a,i)=>{let p=(cars[i]||ball).position;a.visible=!!o.shadows&&(cars[i]||ball).visible;a.position.set(p.x,.021,p.z);a.scale.setScalar(i===cars.length?1:1.56);a.material.opacity=.35/(1+p.y*.24)})
@@ -505,9 +512,10 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
  replayCamera(pb,cam,inputs,pb.cameraDelta)
  pb.resetTrails=false
  }else if(preview){
- let angle=orbit+(garage?2.21:.84+Math.sin(t*.19)*.24)
- cam.position.set(Math.sin(angle)*8.5,2.58,-Math.cos(angle)*8.5).add(c.p)
- cam.lookAt(c.p.clone().add(new V(0,.16,0)));cam.setViewOffset(w,h,-w*.193,0,w,h)
+ let angle=orbit+(garage?.79:.84+Math.sin(t*.19)*.24)
+ const radius=garage?Math.max(9.6,16.3/cam.aspect):8.5
+ cam.position.set(Math.sin(angle)*radius,garage?2.85:2.58,-Math.cos(angle)*radius).add(c.p)
+ cam.lookAt(c.p.clone().add(new V(0,garage?.29:.16,0)));cam.setViewOffset(w,h,-w*.193,0,w,h)
  }else if(m.phase==='goal'&&!replay){
  const sign=Math.sign(b.p.z),age=4-m.wait
  cam.position.set(b.p.x*.35+12,12+10*age,sign*(130-27*age))

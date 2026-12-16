@@ -9,7 +9,12 @@ const X=new V(1,0,0),Z=new V(0,0,1)
 export const W=128,L=160,H=64,G=892.755/32,BAR=642.775/32,GRAV=650/32
 const impulse=291.667/32
 export const CORNER=43.455844
-export const LIP=2.5,ARCH=6,BACK=187.5,BEND=5
+export const LIP=1.95,ARCH=4.1,BACK=187.5,BEND=3.75
+// Ease the net floor into the sides behind the line, leaving the approach flat.
+export function netRadius(z){
+ const t=clamp((Math.abs(z)-L-LIP)/10,0,1)
+ return BEND*t*t*(3-2*t)
+}
 export function rampRadius(x){
  const u=clamp((abs(x)-G-LIP)/(14-LIP),0,1)
  return 8*u*u*(3-2*u)
@@ -32,10 +37,23 @@ export function boundary(p,r){
    wall=BEND-hypot(a,b)
    face.multiplyScalar(a);face.z=-sz*b;face.normalize()
   }
-  const rad=rampRadius(x)
+  // At the rear, roll the entire lower cross section around the back bend.
+  if(z>BACK-BEND&&p.y<BEND){
+   const side=Math.max(0,x-G+BEND),back=z-BACK+BEND
+   const delta=new V(-sx*side,BEND-p.y,-sz*back)
+   return [BEND-delta.length(),delta.normalize()]
+  }
+  const rad=z>L+LIP?netRadius(z):rampRadius(x)
   if(rad>0&&wall<rad&&p.y<rad){
    face.multiplyScalar(rad-wall).addScaledVector(Y,rad-p.y)
-   return [rad-face.length(),face.normalize()]
+   const clearance=rad-face.length()
+   face.normalize()
+   if(z>L+LIP&&z<L+LIP+10){
+    const slope=(netRadius(z+.001)-netRadius(z-.001))*500
+    face.z=sz*slope*(1-Math.abs(face.x)-face.y)
+    face.normalize()
+   }
+   return [clearance,face]
   }
   return p.y<wall?[p.y,Y]:[wall,face]
  }
