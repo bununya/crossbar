@@ -19,6 +19,7 @@ app.whenReady().then(()=>{
    return replays[op](...args)
   })
  }
+ require('./standings.cjs').register(ipcMain,win,require('electron').safeStorage)
  ipcMain.on('quit',()=>app.quit())
  ipcMain.on('display',(_,mode,w,vsync)=>{
  if(smoke)return

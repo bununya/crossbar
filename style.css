@@ -82,3 +82,31 @@ dialog h2{font-size:1.2em}
 .match .watch:before{content:"";border: .36em solid transparent;border-left:.57em solid #80dcff;margin-right:-.2em}
 .layouts .remove{color:#ffaca3}.layouts .remove:hover{color:#fff;background:#a1333e}
 .restore{font-size:.72em;text-align:center}
+
+.parts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:.75em 0;gap:4px}
+.parts button{font-size:clamp(10px,.82em,16px);padding:.8em .1em;margin:0}
+.garage .catalogue button{overflow:hidden;position:relative;background:#11243c}
+.garage .catalogue button:hover{border-color:#a1cbef}
+.garage .catalogue .selected:after{content:'✓';position:absolute;right:0;top:0;padding:.06em .34em .16em;background:#ffbe3d;color:#122039;border-radius:0 0 0 7px}
+.garage .catalogue img{width:100%;height:clamp(44px,8vh,90px)}
+.garage .swatches label{display:flex;align-items:center;justify-content:space-between;background:#11243c;padding:.55em .75em;border-radius:6px;margin:.3em 0}
+.swatches input{padding:0;width:38%;max-width:96px}
+.sample{display:block;position:relative;width:90%;height:clamp(45px,7.5vh,80px);background:radial-gradient(ellipse at 32% 50%,#ffffff22,transparent 75%)}
+.sample:before,.sample.ribbon:after{content:'';position:absolute;left:13%;width:82%;top:39%;height:22%;border-radius:90% 0 0 90%;background:linear-gradient(90deg,#fff,currentColor 28%,transparent);filter:drop-shadow(0 0 5px currentColor);transform:rotate(-10deg)}
+.sample.ribbon:before,.sample.ribbon:after{height:6%;top:38%}.sample.ribbon:after{top:62%}
+.slot{display:grid;grid-template-columns:1.6fr 1fr;align-items:center;background:#11243c;border-radius:9px;padding:.75em;gap:1em;margin:.6em 0;text-align:center}
+.slot img{width:100%}.slot button{font-size:.8em}
+.level{display:flex;align-items:center;gap:.85em;color:#ffd46e;font-size:.78em;font-variant-numeric:tabular-nums}
+.level progress{width:25%;flex:1;height:.64em;appearance:none;border:0}
+.level progress::-webkit-progress-bar{background:#354966;border-radius:10px;overflow:hidden}
+.level progress::-webkit-progress-value{background:linear-gradient(90deg,#ff982f,#ffda74)}
+.level span{color:#c3daf0}.award{font-size:.83em;padding:.5em 0 1em}
+.totals{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:1em 0}
+.totals div{background:linear-gradient(120deg,#253f61,#1b304c);padding:.66em;border-radius:8px;font-size:1.2em;font-weight:800}
+.totals span{display:block;font-size:.57em;color:#bdd8f1;margin-top:.34em}
+.mine td{color:#ffc64d}
+dialog input[readonly]{font:15px monospace;user-select:text}
+@media(max-height:660px){.home button{padding:.44em .75em}.home footer{margin-top:.8em}.home h1{margin-bottom:2vh}}
+.driver{display:flex;align-items:center;justify-content:space-between;gap:1em}
+.driver button{width:auto;font-size:.7em}
+.driver h3{max-width:70%;overflow-wrap:anywhere}

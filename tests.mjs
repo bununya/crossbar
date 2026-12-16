@@ -734,3 +734,54 @@ test('suspension extends in air, compresses and settles on landing without movin
  for(let j=0;j<120;j++)suspension(a,c,dt)
  close(a.body.position.y,0,.001);assert.deepEqual(start,c.p)
 })
+
+import {newDriver,complete,mergeCloud,total,xp,level} from './progression.mjs'
+test('career awards only completed games once and keeps split player scores separate',()=>{
+ const p=[newDriver(),newDriver()],m=new Match({duo:true})
+ m.cars[0].stats=[3,0,1,4,390];m.cars[1].stats=[1,2,3,4,220]
+ m.score=[3,1];m.time=730;m.phase='live';complete(m,p)
+ assert.equal(total(p[0]).matches,0)
+ m.phase='end';complete(m,p);complete(m,p)
+ assert.equal(xp(total(p[0])),1030);assert.equal(level(total(p[0])),2)
+ assert.equal(total(p[1]).wins,0);assert.equal(total(p[1]).assists,2)
+ assert.equal(total(p[1]).saves,3);assert.equal(total(p[0]).matches,1)
+ const practice=new Match({free:true});practice.phase='end';complete(practice,p)
+ assert.equal(total(p[0]).matches,1)
+})
+test('cloud totals include offline matches and do not double on repeat sync',()=>{
+ const p=newDriver();p.local.matches=2
+ const sent={...p.local};p.local.matches++
+ const response={name:'Bolt-1ABC456',stats:{...sent,matches:5},token:'test'}
+ mergeCloud(p,sent,response);mergeCloud(p,sent,response)
+ assert.equal(total(p).matches,6)
+ assert.throws(()=>mergeCloud(p,sent,{...response,stats:{...sent,matches:0}}))
+})
+test('halo floats above the roof and has no support stem',()=>{
+ const a=car({...customLook,topper:5},0)
+ assert.ok(a.halo&&a.halo.position.y>1.4)
+ assert.ok(a.halo.children.every(o=>o.geometry.type==='TorusGeometry'))
+})
+import {driverName,validName} from './progression.mjs'
+import {cosmetic} from './models.mjs'
+test('custom driver names follow recorded matches, not subsequent profile edits',()=>{
+ const m=new Match({duo:true}),p=newDriver()
+ p.nickname='Blue 76';m.cars[0].name=driverName(p,0)
+ const tape=new Recording(m,[])
+ p.nickname='New Name'
+ const pb=new Playback(tape.finish())
+ assert.equal(pb.match.cars[0].name,'Blue 76')
+ assert.equal(pb.match.cars[1].name,'P2')
+ assert.equal(validName('<tag>'),false)
+ assert.equal(validName('a'.repeat(17)),false)
+ assert.ok(validName('S1-Race_5'))
+})
+test('item previews are standalone models without chassis or exhaust',()=>{
+ for(const [key,n] of Object.entries({topper:7,wheel:7,finish:7,decal:5})){
+  for(let i=0;i<n;i++){
+   const obj=cosmetic(key,{...customLook,[key]:i})
+   assert.ok(!obj.body&&!obj.jets)
+   if(i>0)assert.ok(obj.children.length>0)
+   obj.traverse(child=>{if(child.geometry)assert.ok(child.geometry.attributes.position.array.every(Number.isFinite))})
+  }
+ }
+})

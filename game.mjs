@@ -1,3 +1,4 @@
+import {validName,driverName,newDriver,complete,mergeCloud,total,xp,level} from './progression.mjs'
 import {Recording,numberClips,goalClip} from './replays.mjs'
 import {viewer} from './viewer.mjs'
 import {Match,dt} from './physics.mjs'
@@ -20,6 +21,7 @@ if(!data.presetVersion){
  data.presetVersion=1
 }
 let deletingPreset=null
+data.drivers??=[newDriver(),newDriver()]
 data.o.record??=true
 for(const look of [...data.looks,...data.slots.flat()].filter(Boolean)){
  look.topper??=0;look.cap??='#ffbb42';look.ribbon??=look.trail
@@ -95,11 +97,77 @@ function replayList(){
    (confirmDelete===r.id?btn('Delete?',async()=>{try{await api.removeReplay(r.id);entries=entries.filter(v=>v.id!==r.id);confirmDelete=null;if(screen==='replays')render(true)}catch{toast('Could not delete replay')}},'danger')+btn('Cancel',()=>{confirmDelete=null;render(true)}):btn('Rename',rename)+btn('Delete',()=>{confirmDelete=r.id;render(true)}))+'</div>'
  }).join('')+'</div>'
 }
+let ranks=null,rankError=false
+const pendingSync=new Set(),syncErrors=new Map()
+function showCode(p){
+ api.career('show',{token:p.token}).then(code=>{
+  if(screen!=='career')return
+  const dialog=document.createElement('dialog')
+  dialog.innerHTML='<h2>Private link code</h2><p>Save this code somewhere safe. Anyone with it can use this driver. On your other PC choose Career → Link driver.</p><input readonly aria-label="Private link code"><button>Close</button>'
+  const field=dialog.querySelector('input')
+  field.value=code.match(/.{4}/g).join('-')
+  dialog.querySelector('button').onclick=()=>dialog.close()
+  dialog.onclose=()=>dialog.remove()
+  document.body.append(dialog);dialog.showModal();field.select()
+ }).catch(()=>toast('Could not unlock the link code'))
+}
+async function syncDriver(i,op='sync',code){
+ const p=data.drivers[i]
+ if(test||pendingSync.has(i)||(!p.token&&op==='sync'))return
+ pendingSync.add(i);syncErrors.delete(i)
+ const sent={...p.local},nickname=op==='create'||p.renamePending?p.nickname:undefined
+ if(screen==='career')render(true)
+ try{
+  const result=await api.career(op,{nickname,stats:sent,token:p.token,device:p.device,code,otherDriver:data.drivers[1-i].name})
+  if(result.nickname===nickname||op==='link')p.renamePending=false
+  mergeCloud(p,sent,result);save()
+  if(op==='create'&&player===i)showCode(p)
+ }catch(e){
+  syncErrors.set(i,/Already linked/.test(e.message)?'Other player already linked':/link code/.test(e.message)?'Check your link code':'Sync unavailable • progress saved locally')
+ }finally{
+  pendingSync.delete(i)
+  if(screen==='career')render(true)
+  if(p.token&&sent.matches!==p.local.matches)syncDriver(i)
+ }
+}
+function progress(p){
+ const stats=total(p),points=xp(stats)
+ return '<div class="level"><strong>LV '+level(stats)+'</strong><progress max="1000" value="'+points%1000+'"></progress><span>'+points%1000+' / 1,000 XP</span></div>'
+}
+function career(){
+ const i=player,p=data.drivers[i],stats=total(p)
+ const link=()=>askName('Link driver','',v=>syncDriver(i,'link',v.toLowerCase().replace(/[\s-]/g,'')))
+ const rename=()=>askName('Driver name',driverName(p,i),value=>{
+  if(!validName(value)){toast('Use 1–16 letters, numbers, spaces, _ or -');return}
+  p.nickname=value;p.renamePending=!!p.token
+  save();render(true);if(p.token)syncDriver(i)
+ },p.token?'Your name will be public. Use a nickname.':'Use a nickname. It becomes public if you enable sync.')
+ const grid=[['Matches',stats.matches],['Wins',stats.wins],['Goals',stats.goals],['Assists',stats.assists],['Saves',stats.saves],['Time',Math.floor(stats.seconds/60)+'m '+stats.seconds%60+'s']]
+ return switchPlayer()+'<div class="driver"><h3>'+escapeText(driverName(p,i))+'</h3>'+(pendingSync.has(i)?'':btn('Rename',rename))+'</div>'+progress(p)+
+ '<div class="totals">'+grid.map(([k,v])=>'<div>'+v+'<span>'+k+'</span></div>').join('')+'</div>'+
+ '<p>Finish matches to earn 1 XP per second, 50 per goal and 150 per win.</p>'+
+ (pendingSync.has(i)?'<p>Syncing…</p>':'<div class="row">'+(p.token?btn('Sync now',()=>syncDriver(i))+btn('Show link code',()=>showCode(p)):
+ btn('Create driver',()=>syncDriver(i,'create'))+btn('Link driver',link))+'</div>')+
+ '<p>'+ (syncErrors.get(i)||(p.token?(p.synced===p.local.matches?'Synced • '+xp(stats)+' total XP':'Waiting to sync'):'Optional cloud sync uploads match totals and shows your driver name, level and XP publicly. Linking adds this slot’s stats to the linked driver and uses its name.'))+'</p>'+
+ btn('Global leaderboard',leaderboard,'hot')
+}
+async function leaderboard(){
+ ranks=null;rankError=false;show('board')
+ try{ranks=await api.career('board');if(!Array.isArray(ranks))throw Error()}
+ catch{rankError=true}
+ if(screen==='board')render()
+}
+function board(){
+ return '<h2>Global standings</h2>'+btn('Back to career',()=>show('career'))+
+ (rankError?btn('Offline • Try again',leaderboard):!ranks?'<p>Loading…</p>':!ranks.length?'<p>No ranked drivers yet. Link a driver and finish a match to join.</p>':
+ '<table><tr><th>Rank</th><th>Driver</th><th>Level</th><th>XP</th></tr>'+ranks.slice(0,100).map((r,i)=>'<tr class="'+(data.drivers.some(d=>(d.nickname||d.name)===r.name)?'mine':'')+'"><td>'+(i+1)+'</td><td>'+escapeText(r.name)+'</td><td>'+Number(r.level)+'</td><td>'+Number(r.xp)+'</td></tr>').join('')+'</table>')
+}
 function home(){archive(true);lastMatch=null;game=null;paused=false;show('home');demo()}
 function start(){
  archive(true);lastMatch=null
  history=[];tick=acc=0;paused=false
  game=new Match({...o},(t,c,p)=>{sound(o,t,p);burst(t,c)})
+ for(const c of game.cars)if(c.id)c.name=driverName(data.drivers[c.id-1],c.id-1)
  tape=!o.free&&o.record!==false?new Recording(game,looks):null
  tracking.fill(true);build(game,o,looks);show('live')
 }
@@ -107,6 +175,7 @@ function back(){
  if(capture){capture=null;render();return}
  if(screen==='live'){paused=true;show('pause')}
  else if(screen==='pause'){if(dirty){build(game,o,looks);dirty=false}paused=false;show('live')}
+ else if(screen==='board')show('career')
  else if(screen==='settings'&&game)show('pause')
  else if(screen!=='home')home()
 }
@@ -138,35 +207,63 @@ function setup(){
  return s+btn(o.free?'Start free play':'Start match',start,'hot')
 }
 const chassis=['Veloce','Ridge','Switch','Pico','Strata','Atlas','Kestrel','Tempest','Forge','Fennec','Octane']
+let category='model'
+const groups={
+ model:['Body',chassis],finish:['Paint',['Matte','Gloss','Metallic','Satin','Clear coat','Chrome','Pearlescent']],
+ wheel:['Rims',['Alloy','Bronze','Carbon','Split five','Turbine','Tripod','Vortex']],
+ decal:['Livery',['Clean','Twin stripe','Outboard','Slashes','Circuit']],
+ topper:['Topper',['None','Crown','Top hat','Bunny ears','Traffic cone','Halo','Shark fin']],
+ trail:['Boost'],ribbon:['Trail'],saved:['Presets']
+}
+const palette=['#ffa52a','#fff5cc','#fe3636','#ff48b5','#9356ff','#487fff','#42ecff','#3eeaac','#baff50']
+const shades=['Amber','Ivory','Flare','Candy','Violet','Cobalt','Ice','Mint','Lime']
 function garage(){
- const a=looks[player],photos=catalogue()
- const refresh=()=>updatePreview(a,player)
- let s=switchPlayer()+'<div class="catalogue">'+chassis.map((name,i)=>
-  btn('<img draggable="false" alt="" src="'+photos[i]+'">'+name,()=>{
-   a.model=i;save();refresh();render(true)
-  },a.model===i?'selected':'')).join('')+'</div>'
+ const a=looks[player],key=category
  const colors=fields=>'<div class="swatches">'+fields.map(([k,t])=>'<label>'+t+'<input type="color" data-color="'+k+'" value="'+a[k]+'"></label>').join('')+'</div>'
- s+=colors([['paint','Primary'],['trim','Accent'],['rim','Rims']])
- s+=select('Finish',a,'finish',['Matte','Gloss','Metallic','Satin','Clear coat','Chrome','Pearlescent'],refresh)
- s+=select('Livery',a,'decal',['Clean','Twin stripe','Outboard','Slashes','Circuit'],refresh)
- s+=select('Wheels',a,'wheel',['Alloy','Bronze','Carbon','Split five','Turbine','Tripod','Vortex'],()=>{
-  if(a.wheel<3)a.rim=['#bcccd5','#e3a958','#435672'][a.wheel]
-  refresh()
- })
- s+=select('Topper',a,'topper',['None','Crown','Top hat','Bunny ears','Traffic cone','Halo','Shark fin'],refresh)
- s+=colors([['trail','Boost'],['ribbon','Speed trail'],['cap','Topper']])
- for(let i=0;i<2;i++)s+='<div class="row">'+btn('Save '+(i+1),()=>{slots[player][i]={...a};save();toast('Preset saved');render(true)})+btn(slots[player][i]?'Load '+(i+1):'Empty',()=>{if(slots[player][i]){looks[player]={...slots[player][i]};save();updatePreview(looks[player],player);render(true)}})+'</div>'
- return s
+ let s=switchPlayer()+'<nav class="parts">'+Object.entries(groups).map(([k,[t]])=>btn(t,()=>{
+  category=k;rotate(0,k==='trail'||k==='ribbon'?2.92:k==='wheel'?1.53:k==='decal'?1.21:.79);render()
+ },key===k?'on':'')).join('')+'</nav>'
+ if(key==='saved'){
+  const photos=catalogue(key,a,[slots[player][0],slots[player][1]],player)
+  for(let i=0;i<2;i++){
+   const slot=slots[player][i]
+   s+='<div class="slot">'+(slot?'<img alt="" src="'+photos[i]+'">':'<span>Empty</span>')+'<div>'+
+    btn('Save '+(i+1),()=>{slots[player][i]={...a};save();toast('Preset saved');render(true)})+
+    (slot?btn('Load '+(i+1),()=>{looks[player]={...slot};save();updatePreview(looks[player],player);category='model';render()}):'')+'</div></div>'
+  }
+  return s
+ }
+ const paletteTab=key==='trail'||key==='ribbon',options=groups[key][1]||shades
+ const photos=paletteTab?[]:catalogue(key,a,options,player)
+ s+='<div class="catalogue">'+options.map((name,i)=>{
+  const value=paletteTab?palette[i]:i
+  const preview=paletteTab?'<span class="sample '+key+'" style="color:'+value+'"></span>':'<img draggable="false" alt="" src="'+photos[i]+'">'
+  return btn(preview+name,()=>{
+   a[key]=value
+   if(key==='wheel'&&i<3)a.rim=['#bcccd5','#e3a958','#435672'][i]
+   save();updatePreview(a,player);render(true)
+  },a[key]===value?'selected':'')
+ }).join('')+'</div>'
+ const choices={model:[['paint','Body color']],finish:[['paint','Primary'],['trim','Accent']],wheel:[['rim','Rim color']],decal:[['trim','Accent']],topper:[['cap','Topper color']],trail:[['trail','Boost color']],ribbon:[['ribbon','Trail color']]}
+ return s+colors(choices[key])
 }
 function escapeText(value){
  const el=document.createElement('span');el.textContent=String(value);return el.innerHTML
 }
-function askName(title,value,accept){
+function askName(title,value,accept,hint=''){
  capture=null
  const dialog=document.createElement('dialog')
  dialog.innerHTML='<form method="dialog"><h2>'+title+'</h2><input type="text" aria-label="Name" maxlength="48" required><div class="row"><button type="button">Cancel</button><button class="hot">Save</button></div></form>'
  document.body.append(dialog)
  const input=dialog.querySelector('input')
+ if(hint){
+  const help=document.createElement('p');help.textContent=hint;input.before(help)
+  input.maxLength=16;input.setAttribute('aria-label','Driver name')
+ }
+ if(title==='Link driver'){
+  input.type='password';input.autocomplete='off';input.placeholder='Private link code'
+  input.setAttribute('aria-label','Private link code')
+ }
  input.value=value
  dialog.querySelector('button').onclick=()=>dialog.close()
  dialog.querySelector('form').onsubmit=e=>{
@@ -242,13 +339,15 @@ function settings(){
 }
 function render(keep=false){
  let scroll=keep?$('section')?.scrollTop:0,idx=keep?document.activeElement?.dataset.id:null
- actions=[];main.className=['settings','pause','end','replays'].includes(screen)?'wide':screen
+ actions=[];main.className=['settings','pause','end','replays','career','board'].includes(screen)?'wide':screen
  if(screen==='live'){main.innerHTML='';return}
  let s=''
- if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;show('garage');demo()})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.5<br>'+updates()+'</footer>'
+ if(screen==='home')s='<h1>CROSS<i>BAR</i></h1>'+btn('Play',()=>{o.free=false;show('play')},'hot')+btn('Free play',()=>{o.free=true;show('play')})+btn('Garage',()=>{player=0;category='model';show('garage');demo()})+btn('Career',()=>{player=0;show('career');data.drivers.forEach((p,i)=>syncDriver(i))})+btn('Replays',library)+btn('Settings',()=>show('settings'))+btn('Quit',()=>api.quit())+'<footer>v0.7.6<br>'+updates()+'</footer>'
+ else if(screen==='board')s=board()
+ else if(screen==='career')s='<h2>Career</h2>'+career()+btn('Back',home)
  else if(screen==='replays')s='<h2>Replays</h2>'+replayList()+btn('Back',home)
  else if(screen==='end'){
- s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+c.name+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+btn('Rematch',start,'hot')+(lastMatch?btn('Watch replay',()=>watchMatch(lastMatch)):'')+btn('Main menu',home)
+ s+='<h2>'+(game.score[0]>game.score[1]?'Blue':'Orange')+' wins &nbsp; '+game.score.join(' – ')+'</h2><table><tr><th>Driver</th><th>Goals</th><th>Assists</th><th>Saves</th><th>Shots</th><th>Score</th></tr>'+game.cars.map(c=>'<tr><td style="color:'+(c.team?'#ffab52':'#59beff')+'">'+escapeText(c.name)+'</td>'+c.stats.map(n=>'<td>'+n+'</td>').join('')+'</tr>').join('')+'</table>'+(game.awards||[]).map(a=>'<div class="award">'+escapeText(driverName(data.drivers[a.id-1],a.id-1))+' &nbsp; +'+a.xp+' XP'+(a.after>a.before?' &nbsp; Level up!':'')+progress(data.drivers[a.id-1])+'</div>').join('')+btn('Rematch',start,'hot')+(lastMatch?btn('Watch replay',()=>watchMatch(lastMatch)):'')+btn('Main menu',home)
  }else if(screen==='pause')s+='<h2>Paused</h2>'+btn('Resume',back,'hot')+btn('Restart match',start)+btn('Settings',()=>show('settings'))+btn('Main menu',home)
  else s+='<h2>'+(screen==='play'?(o.free?'Free play':'Match setup'):screen)+'</h2>'+({play:setup,garage,settings})[screen]()+btn('Back',back)
  main.innerHTML='<section>'+s+'</section>'
@@ -266,7 +365,7 @@ main.oninput=e=>{
  if(screen==='settings'&&e.target.type==='range')e.target.nextSibling.textContent=e.target.value
 }
 main.onchange=e=>{
- if(e.target.dataset.color){colorChange(e.target);save()}
+ if(e.target.dataset.color){colorChange(e.target);save();if(screen==='garage')render(true)}
  else actions[e.target.dataset.id]?.(e.target)
 }
 main.ondblclick=()=>watch?.show()
@@ -349,7 +448,7 @@ function loop(now){
  if(tape&&game.phase!=='end')tape.capture(game)
  if(game.phase==='live'&&tick++%4===0){history.push([...game.cars,game.ball].map(c=>({...c,p:c.p.clone(),q:c.q.clone()})));if(history.length>90)history.shift()}
  if(was==='goal'&&game.phase!=='goal')history=[]
- if(game.phase==='end'){if(tape&&was==='live')tape.capture(game,true);archive(false);show('end');break}
+ if(game.phase==='end'){if(tape&&was==='live')tape.capture(game,true);complete(game,data.drivers);save();archive(false);show('end');data.drivers.forEach((p,i)=>syncDriver(i));break}
  }
  }
  if(!renderFrame)return
@@ -375,10 +474,11 @@ function loop(now){
  }
  audio(o,live?game.cars[0]:null)
  let replay=game?.phase==='goal'&&game.wait<2.9?history[Math.floor(history.length*(1-game.wait/2.9))]:null
- draw(game&&!live?0:delta,!game,inputs,replay,screen==='garage')
+ draw(game&&!live?0:delta,!game,inputs,replay,screen==='garage',null,category)
 }
 home();display();requestAnimationFrame(loop)
 if(!test){
+ data.drivers.forEach((p,i)=>syncDriver(i))
  if(o.updates)check()
  setInterval(()=>{if(o.updates)check()},4*60*60*1000)
 }

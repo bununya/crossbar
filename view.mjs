@@ -1,7 +1,7 @@
 import {arrowPosition,drawArrow,notice,ballTrail,demolitionFX,suspension} from './effects.mjs'
 let flight,demolitions
 import * as T from './three.module.js'
-import {car,football,stadium,mesh,teams,PI} from './models.mjs'
+import {car,cosmetic,football,stadium,mesh,teams,PI} from './models.mjs'
 import {R,HALF,OFFSET,center,floorHeight,V,forward,clamp,boundary} from './physics.mjs'
 const renderer=new T.WebGLRenderer({powerPreference:'high-performance'})
 document.body.prepend(renderer.domElement)
@@ -47,7 +47,7 @@ export function resize(){
 }
 window.addEventListener('resize',resize)
 export let orbit=0
-export function rotate(n){orbit+=n}
+export function rotate(n,angle){orbit=angle==null?orbit+n:angle-.79}
 function label(txt,x,y,size,color='white',bg=false){
  ctx.font='italic 900 '+size+'px Arial';ctx.textAlign='center';ctx.textBaseline='middle'
  if(bg){let w=ctx.measureText(txt).width+18;ctx.fillStyle='#081727da';ctx.fillRect(x-w/2,y-size*.79,w,size*1.58)}
@@ -141,7 +141,7 @@ function buildOverlay(m){
 }
 
 // Generate the catalogue images once, using the actual garage meshes.
-const photos=[]
+const previews=new Map()
 function releaseCar(a){
  a.traverse(o=>{
   if(!o.isMesh)return
@@ -149,12 +149,20 @@ function releaseCar(a){
   if(o.material.userData.owned){o.material.map?.dispose();o.material.dispose()}
  })
 }
-export function catalogue(){
- if(photos.length)return photos
+export function catalogue(key,look,options,team){
+ const sample={wheel:look.rim,topper:[look.cap,look.trim],finish:look.paint,decal:look.trim,saved:options}
+ const signature=JSON.stringify([key,team,sample[key]??{...look,[key]:null}])
+ if(previews.has(signature))return previews.get(signature)
+ const photos=[]
  const studio=new T.Scene(),cam=new T.OrthographicCamera(-3.1,3.1,1.55,-1.55,.01,50)
  const light=new T.DirectionalLight(0xfff2db,2.65)
  light.position.set(5,7,-3);studio.add(light,new T.HemisphereLight(0xeaf5ff,0x9ca2bd,2.3))
  cam.position.set(6,3.3,-8);cam.lookAt(0,.24,0)
+ if(key==='wheel'){cam.position.set(6,1,-1);cam.lookAt(0,0,0);cam.zoom=2.24}
+ if(key==='decal'){cam.position.set(0,0,6);cam.lookAt(0,0,0);cam.zoom=2.34}
+ if(key==='topper'){cam.position.set(2,2.8,-6);cam.lookAt(0,0,0);cam.zoom=2.95}
+ if(key==='finish'){cam.lookAt(0,0,0);cam.zoom=2.4;studio.environment=scene?.environment||null;studio.environmentIntensity=.84}
+ cam.updateProjectionMatrix()
  const w=240,h=120,rt=new T.WebGLRenderTarget(w,h,{colorSpace:T.SRGBColorSpace})
  const last=renderer.getRenderTarget(),alpha=renderer.getClearAlpha(),old=renderer.getClearColor(new T.Color())
  const pixels=new Uint8Array(w*h*4),cv=document.createElement('canvas')
@@ -162,16 +170,28 @@ export function catalogue(){
  const ctx=cv.getContext('2d'),frame=ctx.createImageData(w,h)
  renderer.setRenderTarget(rt);renderer.setClearColor(0x11243c,1)
  try{
-  for(let model=0;model<11;model++){
-   const a=car({model,paint:['#52b1ff','#f29c42','#ec5353','#80d8cb','#987bff','#e5ecf4','#3e9afa','#f2be57','#86b6cc','#a4bccd','#f6f7fa'][model],trim:'#fff2dd',trail:'#ffc854',wheel:0,finish:1,decal:0},0)
-   for(const jet of a.jets)jet.visible=false
+  for(let i=0;i<options.length;i++){
+   const spec=key==='saved'?options[i]:{...look,[key]:i}
+   if(!spec){photos.push('');continue}
+   if(key==='model'){spec.topper=0;spec.decal=0}
+   if(key==='wheel')spec.rim=['#bcccd5','#e3a958','#435672'][i]||look.rim
+   const a=key==='model'||key==='saved'?car(spec,team):cosmetic(key,spec)
+   if(key==='topper'&&i)a.position.sub(new T.Box3().setFromObject(a).getCenter(new V()))
+   for(const jet of a.jets||[])jet.visible=false
    studio.add(a);renderer.render(studio,cam)
    renderer.readRenderTargetPixels(rt,0,0,w,h,pixels)
    for(let y=0;y<h;y++)frame.data.set(pixels.subarray(y*w*4,(y+1)*w*4),(h-y-1)*w*4)
-   ctx.putImageData(frame,0,0);photos.push(cv.toDataURL())
+   ctx.putImageData(frame,0,0)
+   if(!i&&(key==='topper'||key==='decal')){
+    ctx.strokeStyle='#8da5be';ctx.lineWidth=5
+    ctx.beginPath();ctx.arc(120,60,32,0,2*PI);ctx.moveTo(97,83);ctx.lineTo(143,37);ctx.stroke()
+   }
+   photos.push(cv.toDataURL())
    studio.remove(a);releaseCar(a)
   }
  }finally{renderer.setClearColor(old,alpha);renderer.setRenderTarget(last);rt.dispose()}
+ if(previews.size>=12)previews.delete(previews.keys().next().value)
+ previews.set(signature,photos)
  return photos
 }
 export function updatePreview(look,team,colorOnly=false){
@@ -194,13 +214,13 @@ export function build(m,o,looks){
  if(o.reflections){
  let a=document.createElement('canvas');a.width=(o.reflections||1)*256;a.height=a.width/2
  let c=a.getContext('2d'),grad=c.createLinearGradient(0,0,0,a.height)
- ;['#55759f','#fffbe9','#152133','#385548'].forEach((s,i)=>grad.addColorStop([0,.47,.51,1][i],s))
+ ;['#395f96','#e0f2ff','#122139','#273934'].forEach((s,i)=>grad.addColorStop([0,.47,.51,1][i],s))
  c.fillStyle=grad;c.fillRect(0,0,a.width,a.height)
- c.fillStyle='white'
- for(let x=0;x<a.width;x+=a.width/6)c.fillRect(x,a.height*.23,a.width*.073,a.height*.065)
+ c.fillStyle='#ffffff'
+ for(let x=0;x<a.width;x+=a.width/6)c.fillRect(x,a.height*.21,a.width*.12,a.height*.09)
  c.fillStyle='#192238'
  for(let x=0;x<a.width;x+=a.width/4)c.fillRect(x,a.height*.34,a.width*.083,a.height*.12)
- let t=new T.CanvasTexture(a);t.mapping=T.EquirectangularReflectionMapping;scene.environment=t;scene.environmentIntensity=.47
+ let t=new T.CanvasTexture(a);t.mapping=T.EquirectangularReflectionMapping;scene.environment=t;scene.environmentIntensity=.64
  }
  cars=m.cars.map(c=>{let a=car(c.id?looks[c.id-1]:{...looks[0],paint:teams[c.team],model:c.team?8:6,trail:teams[c.team]},c.team);scene.add(a);return a})
  trails=cars.map(speedTrails)
@@ -449,7 +469,7 @@ export function replayCamera(pb,cam,keys,delta){
  cam.ready=false
 }
 
-export function draw(delta,preview,inputs,replay,garage=false,pb=null){
+export function draw(delta,preview,inputs,replay,garage=false,pb=null,category=null){
  const o=config,m=game,t=pb?pb.time:performance.now()/1000,W=hud.width,H=hud.height
  ctx.clearRect(0,0,W,H)
  let b=replay?.at(-1)||m.ball
@@ -485,11 +505,15 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
  if(!a.visible){previous.delete(c);a.userData.springs=null;return}
  if(boxes[i]){boxes[i].position.copy(center(c));boxes[i].quaternion.copy(c.q)}
  if(!preview&&!replay&&delta)skid(c)
+ if(a.halo){
+  a.halo.position.y=a.halo.userData.rest+.046*Math.sin(t*2.9)
+  a.halo.rotation.z=.056*Math.sin(t*1.8)
+ }
  suspension(a,c,delta,!!pb?.resetTrails||m.phase==='kick'||!!c.demo)
  for(const j of a.jets){
-  j.visible=garage||c.boost
+  j.visible=garage&&category==='trail'||c.boost
   j.userData.base??=j.position.z-.5
-  j.scale.y=garage?1+.18*Math.sin(t*12):1.55+.38*Math.sin(t*53)+.24*Math.sin(t*89)
+  j.scale.y=garage?1.65+.23*Math.sin(t*12):1.55+.38*Math.sin(t*53)+.24*Math.sin(t*89)
   j.position.z=j.userData.base+j.scale.y*.5
   j.position.y=a.body.position.y+(j.userData.ride??=j.position.y)-a.body.rotation.x*j.userData.base
  }
@@ -553,7 +577,20 @@ export function draw(delta,preview,inputs,replay,garage=false,pb=null){
   target.viewport.set(x,y,rw,rh);target.scissor.set(x,y,rw,rh);target.scissorTest=true;renderer.setRenderTarget(target)
  }else{renderer.setViewport(x,y,rw,rh);renderer.setScissor(x,y,rw,rh)}
  renderer.render(scene,cam)
- if(preview)continue
+ if(preview){
+  if(garage&&category==='ribbon'){
+   for(const side of [-1,1]){
+    const p=new V(side*1.04,-.2,1.45).applyQuaternion(c.q).add(c.p)
+    const start=project(p,cam,w,h),end=project(p.addScaledVector(forward(c),-3),cam,w,h)
+    const grad=ctx.createLinearGradient(start[0],start[1],end[0],end[1])
+    const color='#'+cars[0].ribbon.getHexString()
+    grad.addColorStop(0,color);grad.addColorStop(1,color+'00')
+    ctx.save();ctx.strokeStyle=grad;ctx.shadowColor=color;ctx.shadowBlur=13;ctx.lineWidth=h*.013
+    ctx.beginPath();ctx.moveTo(...start.slice(0,2));ctx.lineTo(...end.slice(0,2));ctx.stroke();ctx.restore()
+   }
+  }
+  continue
+ }
  if(pb){
   if(!pb.clean){
    const clock=m.ot?'OT':!isFinite(m.clock)?'∞':Math.floor(Math.ceil(m.clock)/60)+':'+String(Math.ceil(m.clock)%60).padStart(2,'0')

@@ -1,3 +1,4 @@
+import {validName} from './progression.mjs'
 import {Match,clamp} from './physics.mjs'
 
 export const rate=30
@@ -10,7 +11,7 @@ export class Recording{
  constructor(m,looks){
   const {mode,duo,arena,minutes,unlimited,difficulty}=m.o
   this.meta={version:1,date:Date.now(),options:{mode,duo,arena,minutes,unlimited,difficulty},
-   looks:structuredClone(looks),width:stride(m),goals:[],frames:0,score:[0,0]}
+   drivers:m.cars.map(c=>c.name),looks:structuredClone(looks),width:stride(m),goals:[],frames:0,score:[0,0]}
   this.data=new Float32Array(this.meta.width*rate*60)
   this.tick=0
   this.capture(m)
@@ -50,6 +51,7 @@ export class Recording{
 export class Playback{
  constructor({meta,frames}){
   const m=this.match=new Match(meta.options)
+  m.cars.forEach((c,i)=>{if(validName(meta.drivers?.[i]))c.name=meta.drivers[i]})
   if(meta.version!==1||meta.width!==stride(m)||meta.frames<1||frames.length!==meta.frames*meta.width||!Array.isArray(meta.goals))throw Error('Invalid recording')
   this.meta=meta;this.data=frames
   this.duration=(meta.frames-1)/rate;this.speed=1;this.playing=true;this.camera='cinema'

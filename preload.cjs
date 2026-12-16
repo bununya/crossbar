@@ -1,5 +1,6 @@
 const {contextBridge,ipcRenderer}=require('electron')
 contextBridge.exposeInMainWorld('desktop',{
+ career:(op,p)=>ipcRenderer.invoke('career',op,p),
  saveReplay:(meta,frames)=>ipcRenderer.invoke('replay-save',meta,frames),
  listReplays:()=>ipcRenderer.invoke('replay-list'),
  loadReplay:id=>ipcRenderer.invoke('replay-load',id),

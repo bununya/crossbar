@@ -26,7 +26,19 @@ export async function run({api,o,start,home,show,demo,get}){
  for(const picker of document.querySelectorAll('[data-color]')){
   picker.value='#55ccaa';picker.dispatchEvent(new Event('input',{bubbles:true}))
  }
+ const part=label=>Array.from(document.querySelectorAll('.parts button')).find(b=>b.textContent===label).click()
+ for(const [key,count] of [['Rims',7],['Topper',7],['Livery',5],['Paint',7]]){
+  part(key)
+  if(cards().length!==count)throw Error(key+' missing')
+  const images=cards().map(c=>c.querySelector('img'))
+  await Promise.all(images.map(i=>i.decode()))
+  if(new Set(images.map(i=>i.src)).size!==count)throw Error(key+' duplicate thumbnails')
+ }
+ part('Topper');cards()[5].click()
  await snap('garage')
+ show('career')
+ if(!document.querySelector('.driver')||!document.querySelector('progress'))throw Error('Missing career')
+
  Object.assign(o,{hitboxes:true,grass:true,duo:true,mode:'duel',free:true,scale:50,shadows:0,reflections:0});start()
  key('KeyW');key('ArrowUp');key('ShiftLeft');key('ArrowLeft');await until(()=>get().cars.length===2&&get().cars.every(c=>c.v.length()>1),'Both players moving')
  if(get().cars.some(c=>c.v.length()<1))throw Error('Concurrent input failed');console.log('two players',get().cars.map(c=>[c.v.length(),c.p.z,c.p.x].join(',')).join(' / '))
@@ -38,6 +50,7 @@ export async function run({api,o,start,home,show,demo,get}){
  await snap('solo')
  get().ball.p.set(0,2,-164);await until(()=>get().phase==='goal','Scoring');console.log('goal',(get()?.phase??'menu'));await until(()=>get().wait<2.85,'Replay');key('KeyJ');await until(()=>get().phase==='end','Match end');if(get().phase!=='end')throw Error('Goal failed');console.log('ended',(get()?.phase??'menu'))
  const click=text=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent===text).click()
+ if(!document.querySelector('.award'))throw Error('Missing XP')
  click('Main menu');click('Replays')
  await until(()=>document.querySelector('.watch'),'Saved match')
  document.querySelector('.watch').click()
